@@ -141,27 +141,24 @@ object KernelParser {
 
   private def problemToKernel(problemFile: File, md: ProblemMetadata)(using maps: ((String, Int) => K.Expression, (String, Int) => K.Expression, String => K.Variable)): TptpProblem = {
     val (mapAtom, mapTerm, mapVariable) = maps
-    val file = io.Source.fromFile(problemFile)
     val folder = problemFile.getParentFile
-    val pattern = "SPC\\s*:\\s*[A-z]{3}(_[A-z]{3})*".r
-    val g = file.getLines()
     given emptyctx: DefContext = _ => None
 
-    def search(): String = pattern.findFirstIn(g.next()).getOrElse(search())
+    def readProblem(path: File): TPTP.Problem =
+      scala.util.Using.resource(io.Source.fromFile(path))(source => Parser.problem(source))
 
-    val i = Parser.problem(file)
+    val i = readProblem(problemFile)
     def problemToFormulas(i: TPTP.Problem): Seq[TPTP.AnnotatedFormula] = {
-      val file = io.Source.fromFile(problemFile)
       i.formulas ++ i.includes.flatMap(i => {
         val probFile = new File(folder, i._1)
-        val file = if (!probFile.exists) then
+        val path = if (!probFile.exists) then
           val tptpEnv = sys.env.getOrElse("TPTP", "")
           if (tptpEnv.isEmpty) throw new Exception("TPTP environment variable not set, and file " + i._1 + " does not exist.")
           val probFile = new File(tptpEnv, i._1)
           if (!probFile.exists) throw new Exception("File " + i._1 + " does not exist in TPTP environment variable " + tptpEnv + " nor in " + folder.getPath)
-          io.Source.fromFile(probFile)
-        else io.Source.fromFile(probFile)
-        problemToFormulas(Parser.problem(file))
+          probFile
+        else probFile
+        problemToFormulas(readProblem(path))
       })
     }
     val iformulas = problemToFormulas(i)

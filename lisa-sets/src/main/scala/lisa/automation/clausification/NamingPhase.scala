@@ -109,10 +109,16 @@ private[clausification] object NamingPhase:
               else Some(mk(h, pol, hole => rebuild(or(g)(hole))))
             else None
         (here, Est.or(eg, eh))
-      // `g ⇒ h` is searched as `¬g ∨ h`, so the sites and their polarities are the `Or` case's and no gate is
-      // duplicated. A site found under it rebuilds into that expanded form, which is OL-equal to the original,
-      // so the bridge's `RightSubstIff` context still matches; where nothing is named the `⇒` is left alone.
-      case Implies(g, h) => go(or(neg(g))(h), pol, rebuild)
+      case Implies(g, h) =>
+        // Estimate ¬g ∨ h, but keep the implication in the substitution context and name g at opposite polarity.
+        val (og, eg) = go(g, -pol, hole => rebuild(implies(hole)(h)))
+        val (oh, eh) = go(h, pol, hole => rebuild(implies(g)(hole)))
+        val here = og.orElse(oh).orElse:
+          if pol >= 0 && capMul(eg.neg, eh.pos) > threshold && (eg.neg > 1 || eh.pos > 1) then
+            if eg.neg >= eh.pos then Some(mk(g, -pol, hole => rebuild(implies(hole)(h))))
+            else Some(mk(h, pol, hole => rebuild(implies(g)(hole))))
+          else None
+        (here, Est.implies(eg, eh))
       case Neg(g) =>
         val (og, eg) = go(g, -pol, hole => rebuild(neg(hole)))
         (og, Est.neg(eg))

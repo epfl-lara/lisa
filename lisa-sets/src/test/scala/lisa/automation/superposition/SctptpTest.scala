@@ -146,12 +146,37 @@ class SctptpTest extends AnyFunSuite:
     checked(cert(RightSubstEq(iff(p)(q) |- neg(q), -1, Seq(p -> q), (Seq(hole), neg(hole))), () |- neg(p)))
   }
 
+  test("right equality substitution weakens when the replacement is already present") {
+    val premise = () |- pred(b)
+    val goal = equality(a)(b) |- pred(b)
+    val certificate = cert(RightSubstEq(goal, -1, Seq(a -> b), (Seq(x), pred(x))), premise)
+    lisa.kernel.KernelProof.assertCorrectProofNoSorry(certificate, "redundant right substitution")
+    assert(checked(certificate).steps.last.isInstanceOf[SC.LeftWeaken])
+  }
+
   test("schema instantiation under epsilon avoids capture") {
     val schematic = Variable(Identifier("p"), Ind -> Prop)
     val relation = Constant(Identifier("rel"), Ind -> (Ind -> Prop))
     val original = pred(epsilon(Lambda(x, schematic(x))))
     val expected = pred(epsilon(Lambda(y, relation(x)(y))))
     checked(cert(InstSchema(() |- expected, -1, Map(schematic -> Lambda(y, relation(x)(y)))), () |- original))
+  }
+
+  test("pointwise function substitution round-trips with an assumed equality or a comparison premise") {
+    val h = Variable(Identifier("h"), Ind -> (Ind -> Ind))
+    val f = Constant(Identifier("f"), h.sort)
+    val g = Constant(Identifier("g"), h.sort)
+    val args = Seq(x, y)
+    val eq = equality(f(x)(y))(g(y)(x))
+    val all = forall(Lambda(x, forall(Lambda(y, eq))))
+    val rhs = Lambda(x, Lambda(y, g(y)(x)))
+    def context(v: Expression) = forall(Lambda(x, pred(v(x)(v(a)(x)))))
+    val before = context(f)
+    val after = context(rhs).betaNormalForm
+    val source = p |- (before, q)
+    val assumed = cert(RightSubstEq((p, all) |- (after, q), -1, Seq(f -> rhs), (Seq(h), context(h))), source)
+    val supplied = cert(RightSubst((p, r) |- (after, q), -1, Seq(-2), Seq((f, rhs, args)), (Seq(h), context(h))), source, r |- eq)
+    for proof <- Seq(assumed, supplied) do assert(checked(proof).steps.exists(_.isInstanceOf[sctptp.LVL2.RightSubstFun]))
   }
 
   test("indexed symbols and literal identifier suffixes stay distinct") {

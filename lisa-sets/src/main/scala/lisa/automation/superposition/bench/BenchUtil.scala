@@ -27,11 +27,6 @@ final class ProblemList(val listFileName: String, envVar: Option[String] = None)
    */
   private def overrideFile: Option[File] = envVar.flatMap(sys.env.get).map(new File(_)).filter(_.isFile)
 
-  /**
-   * Whether the list can be read at all, whether the override or the packaged resource.
-   */
-  def exists: Boolean = overrideFile.isDefined || getClass.getResource(resourcePath) != null
-
   def describe: String = overrideFile.map(_.getPath).getOrElse(s"classpath:$resourcePath")
 
   /**
@@ -175,11 +170,6 @@ object BenchUtil:
         Using(scala.io.Source.fromFile(f))(_.getLines().toVector).getOrElse(Vector.empty)
       ForkOutcome(if finished then p.exitValue else -1, !finished, lines(out), lines(err))
     finally { out.delete(); err.delete() }
-
-  /**
-   * Upper median of `xs` (the upper of the two middles when even; `0.0` if empty).
-   */
-  def median(xs: Seq[Double]): Double = if xs.isEmpty then 0.0 else xs.sorted.apply(xs.size / 2)
 
   /**
    * Which isolation the run used. It changes what the timings mean, so it belongs in the banner above them.
