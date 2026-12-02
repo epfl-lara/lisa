@@ -139,8 +139,7 @@ object Sctptp:
     def run(proof: K.LinearProof, name: String): SC.SCProof[?] =
       require(proof.steps.nonEmpty, "Empty proof certificate")
       for (s, i) <- proof.imports.iterator.zipWithIndex do refs(-i - 1) = at(s"import $i")(emit(SC.Axiom(s"input$i", sequent(s))))
-      def source(p: Int) = if p < 0 then proof.imports(-p - 1) else proof.steps(p).statement
-      for (step, i) <- proof.steps.iterator.zipWithIndex do refs(i) = at(s"step $i (${step.getClass.getSimpleName})")(translate(step, source))
+      for (step, i) <- proof.steps.iterator.zipWithIndex do refs(i) = at(s"step $i (${step.getClass.getSimpleName})")(translate(step, proof))
       // If the final certificate step aliases an earlier line, the intervening suffix is unused.
       val last = refs(proof.steps.length - 1)
       val needed = mutable.Set(last.name)
@@ -157,8 +156,22 @@ object Sctptp:
       if kept.exists(_.isInstanceOf[StrictLVL2ProofStep]) then LVL2Proof(kept, name)
       else SC.LVL1Proof(kept.collect { case s: SC.LVL1ProofStep => s }, name)
 
-    private def translate(step: K.ProofStep, source: Int => K.Sequent): Step =
+    // The SC-TPTP quantified rewrite can cite the definition itself instead of its pointwise instance.
+    private def inlineComparison(proof: K.LinearProof, ref: Int): Unit =
+      if ref >= 0 then
+        proof.steps(ref) match
+          case K.LeftForall(_, p, _, _, _) =>
+            inlined += refs(ref).name
+            inlineComparison(proof, p)
+          case _: K.Hypothesis => inlined += refs(ref).name
+          case _ => ()
+
+    private def translate(step: K.ProofStep, proof: K.LinearProof): Step =
       lazy val bot = sequent(step.statement)
+      def source(p: Int) = if p < 0 then proof.imports(-p - 1) else proof.steps(p).statement
+      def isWeakening(p: Int): Boolean =
+        val from = source(p)
+        from.left.subsetOf(step.statement.left) && from.right.subsetOf(step.statement.right)
       def left(f: K.Expression) = index(bot.left, formula(f))
       def right(f: K.Expression) = index(bot.right, formula(f))
       def ref(p: Int) = refs(p).name
@@ -211,8 +224,7 @@ object Sctptp:
         case K.InstSchema(_, p, subst) => instantiate(refs(p), source(p), subst, bot)
         case K.LeftSubstEq(_, p, pairs, ctx) => substitute(refs(p), pairs, ctx, Nil, bot, onLeft = true)
         // RightSubstEq can retain every premise formula when the replacement is already present.
-        case K.RightSubstEq(goal, p, _, _) if source(p).left.subsetOf(goal.left) && source(p).right.subsetOf(goal.right) =>
-          weaken(refs(p), bot)
+        case K.RightSubstEq(_, p, _, _) if isWeakening(p) => weaken(refs(p), bot)
         case K.RightSubstEq(_, p, Seq(pair), (Seq(hole), body)) if pointwiseFunction(hole) =>
           require(pair._1.sort == hole.sort && pair._2.sort == hole.sort, "Expected replacements of the context parameter's sort")
           val equality = lisa.utils.kernel.Substitution.liftedEqualities(Seq(pair)).head
@@ -225,6 +237,8 @@ object Sctptp:
           localComparisons(rewrite.name) = assumption
           rewrite
         case K.RightSubstEq(_, p, pairs, ctx) => substitute(refs(p), pairs, ctx, Nil, bot, onLeft = false)
+        case K.LeftSubst(_, p, _, _, _) if isWeakening(p) => weaken(refs(p), bot)
+        case K.RightSubst(_, p, _, _, _) if isWeakening(p) => weaken(refs(p), bot)
         case K.LeftSubst(_, p, ps, rs, ctx) => comparisonSubst(refs(p), ps, rs, ctx, bot, onLeft = true)
         case K.RightSubst(_, p, Seq(q), Seq((lhs, rhs, xs)), (Seq(hole), body)) if pointwisePredicate(hole) || pointwiseFunction(hole) =>
           require(lhs.sort == hole.sort && rhs.sort == hole.sort, "Expected replacements of the context parameter's sort")
@@ -234,6 +248,20 @@ object Sctptp:
           val relation = if pointwiseFunction(hole) then K.equality else K.iff
           var principal = formula(relation(applied(lhs))(applied(rhs)))
           var comparison = refs(q)
+          val quantifiedComparison = xs.foldRight(principal)((x, body) => F.BinderFormula(F.Forall, variable(x), body))
+          val assumption = (comparison.bot.left, comparison.bot.right) match
+            case (Seq(definition), Seq(pointwise)) if F.isSame(definition, quantifiedComparison) && F.isSame(pointwise, principal) =>
+              bot.left.find(F.isSame(_, definition))
+            case _ => None
+          assumption match
+            case Some(definition) =>
+              inlineComparison(proof, q)
+              if pointwiseFunction(hole) then return functionRewrite(refs(p), hole, body, definition, bot)
+              val hyp = emit(SC.Hyp(next, SC.Sequent(Seq(definition), Seq(definition)), 0))
+              val rewrite = quantifiedRewrite(refs(p), hyp, 0, lhs -> rhs, hole, body, bot)
+              localComparisons(rewrite.name) = hyp
+              return rewrite
+            case None => ()
           for x <- xs.reverseIterator do
             val j = index(comparison.bot.right, principal)
             principal = F.BinderFormula(F.Forall, variable(x), principal)

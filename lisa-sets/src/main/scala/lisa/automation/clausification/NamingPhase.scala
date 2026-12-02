@@ -62,7 +62,7 @@ private[clausification] object NamingPhase:
   // `Est` / `capMul` / `capAdd` (the capped clause-count arithmetic) are shared with UncertifiedClausifier: see `Clausification`.
 
   /**
-   * The subformula UncertifiedClausifier.name names *next*, plus the `RightSubstIff` context to certify it and the
+   * The subformula UncertifiedClausifier.name names *next*, plus the substitution context to certify it and the
    * polarity it occurs at, which decides which half of the definition the downstream phases get (see
    * [[NamingStep.directional]]).
    */
@@ -147,7 +147,7 @@ private[clausification] object NamingPhase:
   /**
    * One naming step matching UncertifiedClausifier: name the `findSite` subformula with [[NamingSupport.freshNamingAtom]]
    *  using the *same* generator, and hence the same `nm` atoms, as the uncertified [[UncertifiedClausifier]], with the bridge
-   *  `f ⊢ named` (via HO `RightSubstIff`, import `() ⊢ ∀x̄. subst ⇔ d(x̄)`).
+   *  `f ⊢ named` (via `RightSubst`, import `() ⊢ ∀x̄. subst ⇔ d(x̄)`).
    */
   def nameOne(f: Expression, counter: Counter, threshold: Int, markers: Counter, frozen: Set[Variable]): Option[NamingStep] =
     checkInterrupted()
@@ -159,12 +159,15 @@ private[clausification] object NamingPhase:
       // The context filled with `nmApp` instead of the marker, which rebuilds only the spine down to the site.
       // Substituting `p -> nm` through `phiBody` would give the same formula by walking all of it.
       val named = site.rebuild(nmApp)
-      val steps = IndexedSeq(
-        Hypothesis(f |- f, f),
-        RightSubstIff(Sequent(Set(f, quantified), Set(named)), 0, Seq((substLambda, nmAppLambda)), (Seq(site.p), site.phiBody)),
-        Cut(f |- named, -1, 1, quantified)
-      )
-      NamingStep(named, nm, freeVars, nmApp, site.subst, site.pol, quantified, ProofCertificate(steps, IndexedSeq(() |- quantified)))
+      val steps = scala.collection.mutable.ArrayBuffer.empty[ProofStep]
+      def emit(step: ProofStep): Int =
+        steps += step
+        steps.size - 1
+      val source = emit(Hypothesis(f |- f, f))
+      val (comparison, arguments) = assumeComparison(quantified, substLambda, nmAppLambda, emit)
+      val rewrite = emit(RightSubst((f, quantified) |- named, source, Seq(comparison), Seq((substLambda, nmAppLambda, arguments)), (Seq(site.p), site.phiBody)))
+      steps += Cut(f |- named, -1, rewrite, quantified)
+      NamingStep(named, nm, freeVars, nmApp, site.subst, site.pol, quantified, ProofCertificate(steps.toIndexedSeq, IndexedSeq(() |- quantified)))
     }
 
   // ── the naming phase ───────────────────────────────────────────────────────────────────────────

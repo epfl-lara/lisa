@@ -82,7 +82,7 @@ class EqualityReconstructionTest extends AnyFunSuite:
 
   // --- superposition ------------------------------------------------------------------------------
 
-  test("reconstruct superposition into a positive predicate literal (RightSubstEq)") {
+  test("reconstruct superposition into a positive predicate literal (RightSubst)") {
     val fx = new Fix; import fx.*
     val P = pred("P", 1); val f = fn("f", 1); val a = const("a"); val b = const("b")
     val from = clause(pos(mkEq(app(f, a), b))) // f(a) ≈ b
@@ -111,7 +111,7 @@ class EqualityReconstructionTest extends AnyFunSuite:
     assert(proof.conclusion == canonSeqOf(r), s"conclusion ${proof.conclusion} != expected ${canonSeqOf(r)}")
   }
 
-  test("reconstruct superposition into a negative literal (LeftSubstEq)") {
+  test("reconstruct superposition into a negative literal (LeftSubst)") {
     val fx = new Fix; import fx.*
     val P = pred("P", 1); val f = fn("f", 1); val a = const("a"); val b = const("b")
     val from = clause(pos(mkEq(app(f, a), b))) // f(a) ≈ b
