@@ -107,3 +107,20 @@ doc/api/
 # Environment
 .env
 .env.local
+
+# TPTP files
+*.p
+
+# JVM dumps
+*.hprof*
+
+# metals auto gen files
+# can be nested inside /project
+project/**/metals.sbt
+
+bench/
+!lisa-sets/src/main/scala/lisa/automation/superposition/bench/
+!lisa-sets/src/test/scala/lisa/automation/superposition/bench/
+import-bench/
+hol-export/
+experiment-analysis/

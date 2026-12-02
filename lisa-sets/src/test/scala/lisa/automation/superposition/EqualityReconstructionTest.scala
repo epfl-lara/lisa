@@ -1,8 +1,8 @@
 package lisa.automation.superposition
 
 import it.unimi.dsi.fastutil.ints.IntArrayList
+import lisa.automation.{ProofSyntax => K}
 import lisa.kernel.KernelProof
-import lisa.utils.K
 import org.scalatest.funsuite.AnyFunSuite
 
 import scala.collection.mutable
@@ -65,6 +65,7 @@ class EqualityReconstructionTest extends AnyFunSuite:
       val inputs = parents.iterator.map(p => p.id -> (seqOf(p), vmOf(p))).toMap
       val proof = Reconstruction.reconstruct(derived, bank, inputs)
       KernelProof.assertCorrectProofNoSorry(proof, "reconstruction")
+      SctptpTest.checked(proof)
       assert(proof.conclusion == seqOf(derived), s"conclusion ${proof.conclusion} != expected ${seqOf(derived)}")
       assert(proof.imports.toSet.subsetOf(parents.iterator.map(seqOf).toSet), "imports are not among the parents")
 
@@ -81,7 +82,7 @@ class EqualityReconstructionTest extends AnyFunSuite:
 
   // --- superposition ------------------------------------------------------------------------------
 
-  test("reconstruct superposition into a positive predicate literal (RightSubstEq)") {
+  test("reconstruct superposition into a positive predicate literal (RightSubst)") {
     val fx = new Fix; import fx.*
     val P = pred("P", 1); val f = fn("f", 1); val a = const("a"); val b = const("b")
     val from = clause(pos(mkEq(app(f, a), b))) // f(a) ≈ b
@@ -106,10 +107,11 @@ class EqualityReconstructionTest extends AnyFunSuite:
     assert(vmOf(r).size == 2, s"expected two surviving variables, got ${vmOf(r).keys}")
     val proof = Reconstruction.reconstruct(r, bank, Seq(from, into).map(p => p.id -> (seqOf(p), vmOf(p))).toMap)
     KernelProof.assertCorrectProofNoSorry(proof, "reconstruction")
+    SctptpTest.checked(proof)
     assert(proof.conclusion == canonSeqOf(r), s"conclusion ${proof.conclusion} != expected ${canonSeqOf(r)}")
   }
 
-  test("reconstruct superposition into a negative literal (LeftSubstEq)") {
+  test("reconstruct superposition into a negative literal (LeftSubst)") {
     val fx = new Fix; import fx.*
     val P = pred("P", 1); val f = fn("f", 1); val a = const("a"); val b = const("b")
     val from = clause(pos(mkEq(app(f, a), b))) // f(a) ≈ b

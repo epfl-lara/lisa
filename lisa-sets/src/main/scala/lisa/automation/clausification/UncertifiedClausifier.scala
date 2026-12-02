@@ -1,7 +1,7 @@
 package lisa.automation.clausification
 
 import lisa.automation.Problem
-import lisa.utils.K.{_, given}
+import lisa.automation.ProofSyntax.{_, given}
 
 import Clausification._
 
@@ -185,12 +185,13 @@ object UncertifiedClausifier:
       case Neg(g) =>
         val (g2, eg) = name(g, -pol, threshold, frozen, defs, counter)
         (neg(g2), Est.neg(eg))
-      case Implies(g, h) => // named as `¬g ∨ h`, but kept as `⇒` when that turned out to name nothing, which is
-        // what [[NamingPhase]]'s own search does, so the two paths carry the same formula. NNF eliminates the
-        // survivors anyway, so the clauses are the same either way.
-        val expanded = or(neg(g))(h)
-        val (rewritten, est) = name(expanded, pol, threshold, frozen, defs, counter)
-        (if rewritten == expanded then f else rewritten, est)
+      case Implies(g, h) =>
+        var (g2, eg) = name(g, -pol, threshold, frozen, defs, counter)
+        var (h2, eh) = name(h, pol, threshold, frozen, defs, counter)
+        while pol >= 0 && capMul(eg.neg, eh.pos) > threshold && (eg.neg > 1 || eh.pos > 1) do
+          if eg.neg >= eh.pos then { g2 = define(g2, -pol, frozen, defs, counter); eg = atomEst }
+          else { h2 = define(h2, pol, frozen, defs, counter); eh = atomEst }
+        (implies(g2)(h2), Est.implies(eg, eh))
       case Iff(g, h) => // children live at both polarities; both pos and neg are multiplicative
         var (g2, eg) = name(g, 0, threshold, frozen, defs, counter)
         var (h2, eh) = name(h, 0, threshold, frozen, defs, counter)
@@ -255,5 +256,5 @@ object UncertifiedClausifier:
    * swap one for the other, but the clausification is **not** certified: nothing links the clauses back to the
    * original conjecture, and the returned proof refutes the clause set only.
    */
-  def uncertifyClausal(problem: Problem, prover: Problem => SCProof): SCProof =
+  def uncertifyClausal(problem: Problem, prover: Problem => ProofCertificate): ProofCertificate =
     prover(clausalForm(problem))
