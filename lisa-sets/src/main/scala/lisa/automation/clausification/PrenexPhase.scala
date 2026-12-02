@@ -194,8 +194,8 @@ private[clausification] object PrenexPhase:
       val iffIdx = emit(InstSchema(() |- iff, lawRef(layer), Map(schemaP -> Lambda(xL, bodyL), schemaR -> layer.sibling)))
       val lifted = rewriteAt(src, pathToOuter, _ => rhsIff)
       val hole = Variable(Identifier(GeneratedNames.hole, holes.next()), Prop)
-      val substIdx = emit(RightSubstIff(Sequent(Set(iff), Set(lifted)), srcIdx, Seq((lhsIff, rhsIff)), (Seq(hole), rewriteAt(src, pathToOuter, _ => hole))))
-      (emit(Cut(() |- lifted, iffIdx, substIdx, iff)), lifted)
+      val context = (Seq(hole), rewriteAt(src, pathToOuter, _ => hole))
+      (emit(RightSubst(() |- lifted, srcIdx, Seq(iffIdx), Seq((lhsIff, rhsIff, Nil)), context)), lifted)
 
     var refIdx = -1 // The imported prenex source.
     var current = phi

@@ -109,6 +109,35 @@ private[clausification] def addAssumptionsLeftSet(sequent: Sequent, assumptionSe
   else sequent.copy(left = sequent.left ++ assumptionSet)
 
 /**
+ * Derive the pointwise comparison from a universally quantified definition on the left.
+ */
+private[clausification] def assumeComparison(
+    definition: Expression,
+    from: Expression,
+    to: Expression,
+    emit: ProofStep => Int
+): (Int, Seq[Variable]) =
+  val taken = scala.collection.mutable.Set.from((from.freeVariables ++ to.freeVariables ++ definition.freeVariables).map(_.id))
+  val arguments = Seq.fill(from.sort.depth) {
+    val id = freshId(taken, Identifier("substArg"))
+    taken += id
+    Variable(id, Ind)
+  }
+  val left = multiapply(from)(arguments)
+  val right = multiapply(to)(arguments)
+  val comparison = if left.sort == Prop then iff(left)(right) else equality(left)(right)
+  var formula = definition
+  val instantiations = arguments.map { argument =>
+    val Forall(variable, body) = formula: @unchecked
+    val quantified = formula
+    formula = substituteVariables(body, Map(variable -> argument))
+    (quantified, variable, body, argument)
+  }
+  var ref = emit(Hypothesis(comparison |- comparison, comparison))
+  for (quantified, variable, body, argument) <- instantiations.reverseIterator do ref = emit(LeftForall(quantified |- comparison, ref, body, variable, argument))
+  (ref, arguments)
+
+/**
  * Rebuild a [[CertificateStep]] keeping all its data but swapping its bot.
  */
 private[clausification] def rewriteStepBot(step: CertificateStep, newBot: Sequent): CertificateStep = step match

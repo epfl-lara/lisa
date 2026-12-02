@@ -47,6 +47,11 @@ class ProofExportTest extends AnyFunSuite:
     assert(back.conclusion == proof.conclusion)
     assert(back.imports == proof.imports)
     assert(!back.steps.exists(_.isInstanceOf[K.Subproof]))
+    assert(back.steps.exists(_.isInstanceOf[K.RightSubst]))
+    assert(!back.steps.exists {
+      case _: K.LeftSubstEq | _: K.RightSubstEq => true
+      case _ => false
+    })
     assertValid(back)
   }
 

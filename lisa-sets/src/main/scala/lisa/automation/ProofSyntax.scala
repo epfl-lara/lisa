@@ -60,7 +60,6 @@ object ProofSyntax:
   val Neg = neg
   val Implies = implies
   val Iff = iff
-  val RightSubstIff = RightSubstEq
   val ⊤ = top
   val ⊥ = bot
 

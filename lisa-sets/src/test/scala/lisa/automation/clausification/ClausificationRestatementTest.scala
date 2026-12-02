@@ -17,6 +17,8 @@ class ClausificationRestatementTest extends AnyFunSuite:
     proof.toLinearProof.steps.foreach {
       case s: Restate => fail(s"Unexpected restatement: $s")
       case s: RestateTrue => fail(s"Unexpected truth restatement: $s")
+      case s: LeftSubstEq => fail(s"Unexpected legacy substitution: $s")
+      case s: RightSubstEq => fail(s"Unexpected legacy substitution: $s")
       case _ => ()
     }
 
@@ -25,7 +27,7 @@ class ClausificationRestatementTest extends AnyFunSuite:
     val input = or(and(p)(q))(and(q)(p))
     val named = NamingPhase.nameOne(input, Counter(), 2, Counter(), Set.empty).get
     checkWithoutRestatements(named.bridge)
-    assert(named.bridge.steps.last == Cut(input |- named.named, -1, 1, named.quantified))
+    assert(named.bridge.steps.last == Cut(input |- named.named, -1, named.bridge.steps.size - 2, named.quantified))
 
     val existential = exists(x, pred(x))
     val skolem = SkolemPhase.skolemizeOne(existential, Counter()).get
