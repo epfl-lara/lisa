@@ -64,9 +64,7 @@ logic, and formalisation of proofs through sequent calculus.
 
 ### Utils
 
-The `lisa-utils` package contains the front syntax, proof helpers, tactics,
-and mathematical-development DSL backed by the LCF-style kernel.
-
+The `lisa-utils` package contains the front syntax, proof helpers, and tactics.
 Most user-developed tactics, syntax, and auxiliary utilities go here.
 
 ## Interacting with the project
@@ -79,12 +77,13 @@ with `sbt command` or `sbt "command; command; ..."`.
 * `run` to execute a LISA file, prompting which file to run
 * `runMain classPath` to run a specific main file at `classPath` without prompt.
   * For example: `runMain lisa.mathematics.settheory.SetTheory`
+* `runDraft classPath` to check a development while admitting proofs outside it.
+  * For example: `runDraft lisa.maths.SetTheory.Ordinals.TransfiniteRecursion`
 * `test` to compile and execute the test suite
 * `assembly` to package LISA as a library
 * `doc` to generate the Scala documentation
 * `scalafix` to lint the whole project
 * `scalafmt` to format the whole project
-
 
 ## License and Distribution
 
@@ -101,33 +100,3 @@ with `sbt command` or `sbt "command; command; ..."`.
    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
    License for the specific language governing permissions and limitations under
    the License.
-
-
-
-## Debugging
-
-### Windows / PowerShell UTF-8 encoding
-
-If logical symbols such as `⊢` appear as `?` or `Ôèó`, configure the PowerShell
-console to use UTF-8. Exit sbt, then run the following in PowerShell (including
-when using the VS Code integrated terminal), before starting sbt again:
-
-```powershell
-[Console]::InputEncoding  = [System.Text.UTF8Encoding]::new($false)
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-```
-
-
-To apply these settings automatically in new terminals, add the three lines
-above to your PowerShell profile.
-
-```powershell
-if (!(Test-Path -LiteralPath $PROFILE)) {
-    New-Item -ItemType File -Path $PROFILE -Force
-}
-notepad $PROFILE
-```
-
-Append the three lines above without removing existing profile content, save, and open a
-new terminal. Now UTF-8 symbols should render correctly.

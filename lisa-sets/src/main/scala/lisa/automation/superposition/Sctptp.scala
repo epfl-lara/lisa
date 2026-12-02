@@ -225,6 +225,7 @@ object Sctptp:
         case K.LeftSubstEq(_, p, pairs, ctx) => substitute(refs(p), pairs, ctx, Nil, bot, onLeft = true)
         // RightSubstEq can retain every premise formula when the replacement is already present.
         case K.RightSubstEq(_, p, _, _) if isWeakening(p) => weaken(refs(p), bot)
+
         case K.RightSubstEq(_, p, Seq(pair), (Seq(hole), body)) if pointwiseFunction(hole) =>
           require(pair._1.sort == hole.sort && pair._2.sort == hole.sort, "Expected replacements of the context parameter's sort")
           val equality = lisa.utils.kernel.Substitution.liftedEqualities(Seq(pair)).head
