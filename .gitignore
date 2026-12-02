@@ -119,6 +119,8 @@ doc/api/
 project/**/metals.sbt
 
 bench/
+!lisa-sets/src/main/scala/lisa/automation/superposition/bench/
+!lisa-sets/src/test/scala/lisa/automation/superposition/bench/
 import-bench/
 hol-export/
 experiment-analysis/

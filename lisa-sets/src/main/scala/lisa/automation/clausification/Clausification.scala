@@ -48,8 +48,7 @@ object Clausification {
   private[clausification] inline def capAdd(a: Long, b: Long): Long = math.min(clauseCountCap, a + b)
 
   /**
-   * How an estimate combines at each connective, in one place so the two paths cannot drift. `implies` is
-   * defined through `or`/`neg` because the uncertified path reaches it that way, rewriting `g ⇒ h` first.
+   * Combine child estimates for both naming paths. An implication has the clause counts of its expansion ¬g ∨ h.
    */
   private[clausification] object Est:
     def and(a: Est, b: Est): Est = Est(capAdd(a.pos, b.pos), capMul(a.neg, b.neg))

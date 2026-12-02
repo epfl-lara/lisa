@@ -30,6 +30,20 @@ class QuantifiedNamingExportTest extends AnyFunSuite:
     assert(proof.steps(1).isInstanceOf[SC.Hyp])
   }
 
+  test("naming either side of a quantified implication preserves its substitution context") {
+    val antecedent = or(p(x))(q(x))
+    val consequent = and(p(x))(q(x))
+    val largerConsequent = and(consequent)(p(x))
+    for (rhs, selected, polarity) <- Seq((consequent, antecedent, -1), (largerConsequent, largerConsequent, 1)) do
+      val source = forall(x, implies(antecedent)(rhs))
+      val naming = NamingPhase.nameOne(source, Counter(), 2, Counter(), Set.empty).get
+      assert(naming.subst == selected && naming.pol == polarity)
+      val expected = if polarity < 0 then implies(naming.nmApp)(rhs) else implies(antecedent)(naming.nmApp)
+      assert(naming.named == forall(x, expected))
+      KernelProof.assertCorrectProofNoSorry(naming.bridge, "naming within an implication")
+      SctptpTest.checked(naming.bridge)
+  }
+
   test("an open comparison is universally closed before rewriting with it") {
     val before = exists(y, p(y))
     val after = exists(y, q(y))

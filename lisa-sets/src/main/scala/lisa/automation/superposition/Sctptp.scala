@@ -2,6 +2,7 @@ package lisa.automation.superposition
 
 import lisa.automation.{ProofSyntax => K}
 import sctptp.LVL2.LVL2Proof
+import sctptp.LVL2.RightSubstFun
 import sctptp.LVL2.RightSubstIffForall
 import sctptp.LVL2.StrictLVL2ProofStep
 import sctptp.LVL2.{LVL2ProofStep => Step}
@@ -18,7 +19,7 @@ object Sctptp:
   /**
    * Flatten nested certificates and translate each inference. An error names the import or linear step that failed.
    * The only accepted RestateTrue statements are the two nullary logical rules, ⊢ ⊤ and ⊥ ⊢.
-   * A single pointwise predicate rewrite on the right uses the Level 2 rightSubstIffForall rule.
+   * Pointwise rewrites on the right use the Level 2 rightSubstFun and rightSubstIffForall rules.
    * Weakening uses structural inclusion of the original Lisa sequents on both sides.
    */
   def fromKernel(certificate: K.ProofCertificate, name: String = "proof"): Either[String, SC.SCProof[?]] =
@@ -209,6 +210,13 @@ object Sctptp:
           emit(SC.Cut(next, bot, 0, refl.name, ref(p)))
         case K.InstSchema(_, p, subst) => instantiate(refs(p), source(p), subst, bot)
         case K.LeftSubstEq(_, p, pairs, ctx) => substitute(refs(p), pairs, ctx, Nil, bot, onLeft = true)
+        // RightSubstEq can retain every premise formula when the replacement is already present.
+        case K.RightSubstEq(goal, p, _, _) if source(p).left.subsetOf(goal.left) && source(p).right.subsetOf(goal.right) =>
+          weaken(refs(p), bot)
+        case K.RightSubstEq(_, p, Seq(pair), (Seq(hole), body)) if pointwiseFunction(hole) =>
+          require(pair._1.sort == hole.sort && pair._2.sort == hole.sort, "Expected replacements of the context parameter's sort")
+          val equality = lisa.utils.kernel.Substitution.liftedEqualities(Seq(pair)).head
+          functionRewrite(refs(p), hole, body, formula(equality.betaNormalForm), bot)
         case K.RightSubstEq(_, p, Seq(pair), (Seq(hole), body)) if pointwisePredicate(hole) =>
           val lifted = lisa.utils.kernel.Substitution.liftedEqualities(Seq(pair)).head
           val definition = bot.left(index(bot.left, formula(lifted.betaNormalForm)))
@@ -218,18 +226,31 @@ object Sctptp:
           rewrite
         case K.RightSubstEq(_, p, pairs, ctx) => substitute(refs(p), pairs, ctx, Nil, bot, onLeft = false)
         case K.LeftSubst(_, p, ps, rs, ctx) => comparisonSubst(refs(p), ps, rs, ctx, bot, onLeft = true)
-        case K.RightSubst(_, p, Seq(q), Seq((lhs, rhs, xs)), (Seq(hole), body)) if pointwisePredicate(hole) =>
+        case K.RightSubst(_, p, Seq(q), Seq((lhs, rhs, xs)), (Seq(hole), body)) if pointwisePredicate(hole) || pointwiseFunction(hole) =>
+          require(lhs.sort == hole.sort && rhs.sort == hole.sort, "Expected replacements of the context parameter's sort")
           require(xs.size == hole.sort.depth && xs.distinct == xs && xs.forall(_.sort == K.Ind), "Expected distinct individual parameters")
           require(xs.forall(x => !lhs.freeVariables(x) && !rhs.freeVariables(x)), "Comparison parameters must be fresh")
           def applied(f: K.Expression) = xs.foldLeft(f)(_(_)).betaNormalForm
-          var principal = formula(K.iff(applied(lhs))(applied(rhs)))
+          val relation = if pointwiseFunction(hole) then K.equality else K.iff
+          var principal = formula(relation(applied(lhs))(applied(rhs)))
           var comparison = refs(q)
           for x <- xs.reverseIterator do
             val j = index(comparison.bot.right, principal)
             principal = F.BinderFormula(F.Forall, variable(x), principal)
             val quantified = comparison.bot.copy(right = comparison.bot.right.updated(j, principal))
             comparison = emit(SC.RightForall(next, quantified, j, variable(x), comparison.name))
-          quantifiedRewrite(refs(p), comparison, index(comparison.bot.right, principal), (lhs, rhs), hole, body, bot)
+          val i = index(comparison.bot.right, principal)
+          if pointwiseFunction(hole) then
+            // rightSubstFun takes its equality on the left. Cut in the supplied comparison proof.
+            val from = refs(p)
+            def filled(f: K.Expression) = formula(K.substituteVariables(body, Map(hole -> f)).betaNormalForm)
+            val j = index(from.bot.right, filled(lhs))
+            val keepOriginal = bot.right.exists(F.isSame(_, from.bot.right(j)))
+            val right = if keepOriginal then from.bot.right else from.bot.right.patch(j, Nil, 1)
+            val assumed = SC.Sequent((from.bot.left :+ principal).distinct, (right :+ filled(rhs)).distinct)
+            val rewrite = functionRewrite(from, hole, body, principal, assumed)
+            emit(SC.Cut(next, bot, i, comparison.name, rewrite.name))
+          else quantifiedRewrite(refs(p), comparison, i, (lhs, rhs), hole, body, bot)
         case K.RightSubst(_, p, ps, rs, ctx) => comparisonSubst(refs(p), ps, rs, ctx, bot, onLeft = false)
         case _ => fail(s"Unsupported certificate rule ${step.getClass.getSimpleName}")
 
@@ -318,6 +339,12 @@ object Sctptp:
       line
 
     private def pointwisePredicate(v: K.Variable): Boolean = v.sort.isPredicate && v.sort.depth > 0
+
+    private def pointwiseFunction(v: K.Variable): Boolean = v.sort.isFunctional && v.sort.depth > 0
+
+    private def functionRewrite(start: Step, hole: K.Variable, body: K.Expression, equality: F.Formula, goal: SC.Sequent): Step =
+      val marker = F.FunctionSymbol(symbol(hole), hole.sort.depth)
+      emit(RightSubstFun(next, goal, index(goal.left, equality), false, formula(body.betaNormalForm), marker, start.name))
 
     private def quantifiedRewrite(start: Step, comparison: Step, i: Int, pair: (K.Expression, K.Expression), hole: K.Variable, body: K.Expression, goal: SC.Sequent): RightSubstIffForall =
       require(pair._1.sort == hole.sort && pair._2.sort == hole.sort, "Expected predicate replacements of the context hole's sort")
