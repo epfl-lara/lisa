@@ -108,7 +108,9 @@ private[clausification] def addAssumptionsLeftSet(sequent: Sequent, assumptionSe
   if (assumptionSet.isEmpty) sequent
   else sequent.copy(left = sequent.left ++ assumptionSet)
 
-/** Derive the pointwise comparison from a universally quantified definition on the left. */
+/**
+ * Derive the pointwise comparison from a universally quantified definition on the left.
+ */
 private[clausification] def assumeComparison(
     definition: Expression,
     from: Expression,
@@ -132,8 +134,7 @@ private[clausification] def assumeComparison(
     (quantified, variable, body, argument)
   }
   var ref = emit(Hypothesis(comparison |- comparison, comparison))
-  for (quantified, variable, body, argument) <- instantiations.reverseIterator do
-    ref = emit(LeftForall(quantified |- comparison, ref, body, variable, argument))
+  for (quantified, variable, body, argument) <- instantiations.reverseIterator do ref = emit(LeftForall(quantified |- comparison, ref, body, variable, argument))
   (ref, arguments)
 
 /**
