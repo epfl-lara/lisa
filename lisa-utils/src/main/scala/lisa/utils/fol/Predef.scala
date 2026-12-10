@@ -4,6 +4,7 @@ import lisa.utils.K
 import lisa.utils.fol.ExprOps
 
 import scala.annotation.showAsInfix
+import scala.collection.mutable
 
 trait Predef extends ExprOps {
 
@@ -368,6 +369,45 @@ trait Predef extends ExprOps {
       .max
     (i + 1 to i + n).map(K.Identifier(base, _))
   }
+
+  /**
+   * A source of identifiers that are not in use.
+   *
+   * @param used the identifiers in use
+   * @param maxCount for each name, the greatest number among the identifiers in use with that name
+   */
+  class FreshIdCounter(val used: mutable.Set[K.Identifier], val maxCount: mutable.Map[String, Int]):
+    /** Mark `id` as in use; false if it already was. */
+    private def record(id: K.Identifier): Boolean =
+      if maxCount.getOrElse(id.name, -1) < id.no then maxCount(id.name) = id.no
+      used.add(id)
+
+    def nextId(base: String = "x"): K.Identifier =
+      val n = maxCount.getOrElse(base, -1) + 1
+      maxCount(base) = n
+      val id = K.Identifier(base, n)
+      used += id
+      id
+
+    def nextVar[S: Sort](base: Variable[S]): Variable[S] = base.rename(nextId(base.id.name))
+    def nextVar[S: Sort](base: String): Variable[S] = Variable[S](nextId(base))
+
+    /** `v` itself if its identifier is not in use, otherwise `v` renamed to a new number; the result is marked as in use. */
+    def fresh[S: Sort](v: Variable[S]): Variable[S] =
+      if record(v.id) then v else nextVar(v)
+
+  object FreshIdCounter:
+    /** A counter whose identifiers in use are those of the free variables of `exprs`. */
+    def apply(exprs: Iterable[K.Expression | Expr[?] | K.Identifier]): FreshIdCounter =
+      val counter = new FreshIdCounter(mutable.Set.empty, mutable.Map.empty)
+      exprs.foreach {
+        case e: K.Expression => e.freeVariables.foreach(v => counter.record(v.id))
+        case e: Expr[?] => e.underlying.freeVariables.foreach(v => counter.record(v.id))
+        case id: K.Identifier => counter.record(id)
+      }
+      counter
+
+    
 
   /**
    * Extractor object for functional expressions and types.
