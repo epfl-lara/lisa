@@ -53,7 +53,7 @@ trait WithTheorems {
         }
 
         val (s1, p1) = if substPairs.isEmpty then (baseFormula, Seq()) else baseFormula.instantiateWithProof(substPairs.map(sp => (sp._1, sp._2)).toMap, -1)
-        val (s2, p2) = if terms.isEmpty then (s1, p1) else s1.instantiateForallWithProof(terms, p1.length - 1)
+        val (s2, p2) = if terms.isEmpty then (s1, Seq.empty) else s1.instantiateForallWithProof(terms, p1.length - 1)
         (s2, p1 ++ p2)
       }
 
