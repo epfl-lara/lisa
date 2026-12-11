@@ -814,16 +814,15 @@ object HOLSteps extends lisa._HOL {
       have(Discharge(p1)(p2))
     }
 
-    def allVariables(using proof: Proof)(prem: proof.Fact): proof.ProofTacticJudgement = TacticSubproof { ip ?=>
-      ip.cleanAssumptions
+    def allVariables(using proof: Proof)(prem: proof.Fact): proof.Fact = {
       val statement = prem.statement
       val vars = statement.left.collectFirst[TypeAssign[Variable[Ind]]] {
         case f @ ((v: Variable[Ind] @unchecked) ∈ (typ: Expr[Ind])) if !(statement -<< f).hasFree(v) => (v :: typ)
       }
       if vars.nonEmpty then
         val h = have(Clean.variable(vars.head)(prem))
-        have(allVariables(h))
-      else have(prem.statement) by Restate.from(prem)
+        allVariables(h)
+      else prem
     }
 
     // Eliminate a type-variable non-emptiness assumption using HOL's inhabited universe.
@@ -847,8 +846,7 @@ object HOLSteps extends lisa._HOL {
     /**
      * Remove every non-emptiness premise already witnessed by a typed variable.
      */
-    private def allInhabited(using proof: Proof)(prem: proof.Fact): proof.ProofTacticJudgement = TacticSubproof { ip ?=>
-      ip.cleanAssumptions
+    private def allInhabited(using proof: Proof)(prem: proof.Fact): proof.Fact = {
       val removable = prem.statement.left.iterator
         .flatMap:
           case net @ NonEmpty(bound, element, typ) if isSame(bound, element) =>
@@ -870,17 +868,19 @@ object HOLSteps extends lisa._HOL {
       removable match
         case Some(Left((net, bound, assignment))) =>
           val h = have(inhabitedType(net, bound, assignment)(prem))
-          have(allInhabited(h))
+          allInhabited(h)
         case Some(Right((_, function, domain, codomain))) =>
-          val instance = nonEmptyCodomain of (f := function, A := domain, B := codomain)
-          val witness = have(instance.statement) by Restate.from(instance)
-          val h = have(Discharge(witness)(prem))
-          have(allInhabited(h))
-        case None => have(prem.statement) by Restate.from(prem)
+          val h = have(TacticSubproof { ip ?=>
+            ip.cleanAssumptions
+            val instance = nonEmptyCodomain of (f := function, A := domain, B := codomain)
+            val witness = have(instance.statement) by Restate.from(instance)
+            have(Discharge(witness)(prem))
+          })
+          allInhabited(h)
+        case None => prem
     }
 
-    def allTypeVars(using proof: Proof)(prem: proof.Fact): proof.ProofTacticJudgement = TacticSubproof { ip ?=>
-      ip.cleanAssumptions
+    def allTypeVars(using proof: Proof)(prem: proof.Fact): proof.Fact = {
       val statement = prem.statement
       val typ = statement.left.iterator
         .flatMap:
@@ -895,7 +895,7 @@ object HOLSteps extends lisa._HOL {
       typ match {
         case Some((f, x, _, Some(assignment))) =>
           val h = have(inhabitedType(f, x, assignment)(prem))
-          have(allTypeVars(h))
+          allTypeVars(h)
         case Some((f, _, tv, None)) =>
           val h = have(Clean.typeVar(f, tv)(prem))
           if h.statement.left.exists({
@@ -903,8 +903,8 @@ object HOLSteps extends lisa._HOL {
               case _ => false
             })
           then throw new Exception(s"Could not eliminate type variable ${f} from the premise.")
-          have(allTypeVars(h))
-        case _ => have(prem.statement) by Restate.from(prem)
+          allTypeVars(h)
+        case _ => prem
       }
     }
 
@@ -1036,8 +1036,7 @@ object HOLSteps extends lisa._HOL {
      * Remove non-emptiness assumptions about all HOL constant and instantiated
      * polymorphic types appearing in the assumption of the premise.
      */
-    def allComposites(using proof: Proof)(prem: proof.Fact): proof.ProofTacticJudgement = TacticSubproof { ip ?=>
-      ip.cleanAssumptions
+    def allComposites(using proof: Proof)(prem: proof.Fact): proof.Fact = {
       def composite(typ: Expr[Ind]): Boolean = typ match
         case _: HOLConstantType => true
         case _ ->: _ => true
@@ -1048,42 +1047,56 @@ object HOLSteps extends lisa._HOL {
       prem.statement.left.collectFirst:
         case formula @ NonEmpty(bound, element, typ) if isSame(bound, element) && composite(typ) => formula -> typ
       match
-        case None => have(prem.statement) by Restate.from(prem)
+        case None => prem
         case Some((formula, typ)) =>
-          val generic = have(TypeNonEmptyProof(typ))
-          val exact =
-            if generic.statement.right.exists(isSame(_, formula)) then generic
-            else have(generic.statement.left |- formula) by Restate.from(generic)
-          val conclusion = prem.statement.copy(
-            left = prem.statement.left.filterNot(isSame(_, formula)) ++ exact.statement.left
-          )
-          val discharged = have(conclusion) by Cut.withParameters(formula)(exact, prem)
-          have(allComposites(discharged))
+          val discharged = have(TacticSubproof { ip ?=>
+            ip.cleanAssumptions
+            val generic = have(TypeNonEmptyProof(typ))
+            val exact =
+              if generic.statement.right.exists(isSame(_, formula)) then generic
+              else have(generic.statement.left |- formula) by Restate.from(generic)
+            val conclusion = prem.statement.copy(
+              left = prem.statement.left.filterNot(isSame(_, formula)) ++ exact.statement.left
+            )
+            have(conclusion) by Cut.withParameters(formula)(exact, prem)
+          })
+          allComposites(discharged)
     }
 
-    // Clean assumptions from cheapest and most local to recursively derived types.
-    def all(using proof: Proof)(prem: proof.Fact): proof.ProofTacticJudgement = TacticSubproof { ip ?=>
-      ip.cleanAssumptions
-      val h1 = have(Clean.allVariables(prem))
-      val h2 = have(allInhabited(h1))
-      val h3 = have(Clean.allTypeVars(h2))
-      val h4 = have(Clean.allComposites(h3))
-      val h5 = have(allInhabited(h4))
-      val h6 = have(Clean.allTypeVars(h5))
+    /**
+     * Clean typing and non-emptiness assumptions, reusing an unchanged local step.
+     */
+    def apply(using proof: Proof)(prem: proof.Fact): proof.ProofStep = {
+      val h1 = allVariables(prem)
+      val h2 = allInhabited(h1)
+      val h3 = allTypeVars(h2)
+      val h4 = allComposites(h3)
+      val h5 = allInhabited(h4)
+      val h6 = allTypeVars(h5)
 
       val distinctLeft = h6.statement.left.foldLeft(Set.empty[Expr[Prop]]): (seen, formula) =>
         if seen.exists(isSame(_, formula)) then seen else seen + formula
       val withoutDuplicates =
         if distinctLeft.size == h6.statement.left.size then h6
-        else have(h6.statement.copy(left = distinctLeft)) by Restate.from(h6)
+        else have(Restate.from(h6)(h6.statement.copy(left = distinctLeft)))
 
       val leftWithoutTruth = withoutDuplicates.statement.left.filterNot(isSame(_, ⊤))
       val withoutTruth =
         if leftWithoutTruth.size == withoutDuplicates.statement.left.size then withoutDuplicates
-        else have(withoutDuplicates.statement.copy(left = leftWithoutTruth)) by Restate.from(withoutDuplicates)
+        else have(Restate.from(withoutDuplicates)(withoutDuplicates.statement.copy(left = leftWithoutTruth)))
 
-      have(withoutTruth.statement) by Restate.from(withoutTruth)
+      withoutTruth match
+        case step: proof.ProofStep => step
+        // Import an external or instantiated fact only when it needs a local step.
+        case _ => have(Restate.from(withoutTruth)(withoutTruth.statement))
     }
+
+    /**
+     * Conclude a tactic subproof with the cleaned fact.
+     */
+    def all(using proof: Proof)(prem: proof.Fact): proof.ProofTacticJudgement =
+      val cleaned = apply(prem)
+      Restate.from(cleaned)(cleaned.statement)
   }
 
 }

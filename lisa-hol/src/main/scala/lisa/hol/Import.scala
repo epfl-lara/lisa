@@ -564,7 +564,7 @@ object Import extends lisa.HOL:
                       throw new IllegalStateException(s"Definition $index was not initialized before reconstruction")
                     case _ =>
                       val reconstructed = reconstructStep(using extractor, proof)(index, step)(inputs.apply)
-                      val cleaned = have(HOLSteps.Clean.all(reconstructed))
+                      val cleaned = HOLSteps.Clean(reconstructed)
                       ifDebug:
                         val goal = withCTX(extractor.getStatement(index).toLisaSequent)
                         val checked = Weakening(cleaned)(goal)
