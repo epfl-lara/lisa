@@ -78,19 +78,13 @@ class QuantifierTacticsSuite extends AnyFunSuite:
     assert(result.statement == source.statement)
     assert(SCProofChecker.checkSCProof(proof.toSCProof).isValid)
 
-  test("quantifier introduction reports the failing variable and formulas"):
+  test("quantifier introduction defers freshness failures to the kernel"):
     val atom = p(x)(y)
     val identity = Theorem(atom |- atom) { have(thesis) by Hypothesis }
     val proof = new BaseProof(source.asInstanceOf[THMFromProof])
     given proof.type = proof
-    val error = intercept[UnapplicableProofTactic] {
-      QuantifiersIntro(Seq(x, y))(identity)(atom |- formula)
-    }
-    val message = error.getMessage.replace("\r\n", "\n")
-    assert(message.contains(s"introducing `$y` on the right side"))
-    assert(message.contains(s"Current formula:\n  $atom"))
-    assert(message.contains(s"Target formula:\n  ${forall(y, atom)}"))
-    assert(message.contains("Underlying error:"))
+    have(QuantifiersIntro(Seq(x, y))(identity)(atom |- formula))
+    assert(!SCProofChecker.checkSCProof(proof.toSCProof).isValid)
 
   test("quantifier introduction requires one corresponding source formula"):
     val atom = p(x)(y)

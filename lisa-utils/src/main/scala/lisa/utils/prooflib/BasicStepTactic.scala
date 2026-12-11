@@ -7,6 +7,10 @@ import lisa.utils.prooflib.ProofTacticLib._
 import lisa.utils.prooflib._
 import lisa.utils.unification.UnificationUtils._
 
+/**
+ * Construct fully parameterized kernel steps without validating them here.
+ * The complete proof is checked before its theorem is registered.
+ */
 object BasicStepTactic {
   private type FormulaSet = Set[K.Expression]
 
@@ -21,22 +25,6 @@ object BasicStepTactic {
 
   @inline private def containsEq(set: FormulaSet, formula: K.Expression): Boolean =
     set.contains(formula) || set.exists(expEq(_, formula))
-
-  @inline private def containsAsSimple(set: Set[K.SimpleExpression])(expr: K.Expression): Boolean =
-    set.contains(K.simpleReducedForm(expr))
-
-  @inline private def subset(subset: FormulaSet, superset: FormulaSet): Boolean = {
-    val simpleSuperset = superset.map(K.simpleReducedForm)
-    subset.forall(containsAsSimple(simpleSuperset))
-  }
-
-  @inline private def allContainedExcept(set: FormulaSet, target: FormulaSet, exception: K.Expression): Boolean = {
-    val simpleTarget = target.map(K.simpleReducedForm)
-    set.forall(formula => containsAsSimple(simpleTarget)(formula) || expEq(formula, exception))
-  }
-
-  @inline private def allContainedExceptEither(set: FormulaSet, target: FormulaSet, exception1: K.Expression, exception2: K.Expression): Boolean =
-    set.forall(formula => target.contains(formula) || expEq(formula, exception1) || expEq(formula, exception2))
 
   @inline private def diffEq(set: Set[F.Expr[F.Prop]], target: Set[F.Expr[F.Prop]]): Set[F.Expr[F.Prop]] =
     set.filterNot(formula => target.exists(F.isSame(formula, _)))
@@ -104,21 +92,7 @@ object BasicStepTactic {
    */
   object Cut extends ProofTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop])(prem1: proof.Fact, prem2: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val leftSequent = proof.getSequent(prem1).underlying
-      lazy val rightSequent = proof.getSequent(prem2).underlying
-      val botK = bot.underlying
-      val phiK = phi.underlying
-
-      if (!subset(leftSequent.left, botK.left))
-        proof.InvalidProofTactic("Left-hand side of first premise is not contained in the conclusion.")
-      else if (!subset(rightSequent.right, botK.right))
-        proof.InvalidProofTactic("Right-hand side of second premise is not contained in the conclusion.")
-      else if (!allContainedExcept(leftSequent.right, botK.right, phiK))
-        proof.InvalidProofTactic("Right-hand side of first premise contains a formula absent from the conclusion other than the cut pivot.")
-      else if (!allContainedExcept(rightSequent.left, botK.left, phiK))
-        proof.InvalidProofTactic("Left-hand side of second premise contains a formula absent from the conclusion other than the cut pivot.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.Cut(botK, -1, -2, phiK)), Seq(prem1, prem2))
+      proof.ValidProofTactic(bot, Seq(K.Cut(bot.underlying, -1, -2, phi.underlying)), Seq(prem1, prem2))
     }
 
     def apply(using lib: Library, proof: lib.Proof)(prem1: proof.Fact, prem2: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -151,20 +125,7 @@ object BasicStepTactic {
    */
   object LeftAnd extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], psi: F.Expr[F.Prop])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      val botK = bot.underlying
-      val phiK = phi.underlying
-      val psiK = psi.underlying
-      lazy val phiAndPsi = phiK /\ psiK
-
-      if (!subset(premiseSequent.right, botK.right))
-        proof.InvalidProofTactic("Right-hand side of the premise is not contained in the conclusion.")
-      else if (!allContainedExceptEither(premiseSequent.left, botK.left, phiK, psiK))
-        proof.InvalidProofTactic("Left-hand side of premise contains a formula absent from the conclusion other than φ or ψ.")
-      else if (!containsEq(botK.left, phiAndPsi))
-        proof.InvalidProofTactic("Left-hand side of conclusion does not contain φ ∧ ψ.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.LeftAnd(botK, -1, phiK, psiK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.LeftAnd(bot.underlying, -1, phi.underlying, psi.underlying)), Seq(premise))
     }
 
     def apply(using lib: Library, proof: lib.Proof)(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -198,21 +159,7 @@ object BasicStepTactic {
    */
   object LeftOr extends ProofTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(disjuncts: F.Expr[F.Prop]*)(premises: proof.Fact*)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequents = premises.map(proof.getSequent(_).underlying)
-      val botK = bot.underlying
-      val disjunctsK = disjuncts.map(_.underlying)
-      lazy val disjunction = K.multior(disjunctsK)
-
-      if (premises.length == 0)
-        proof.InvalidProofTactic(s"Premises expected, ${premises.length} received.")
-      else if (premises.length != disjuncts.length)
-        proof.InvalidProofTactic(s"Premises and disjuncts expected to be equal in number, but ${premises.length} premises and ${disjuncts.length} disjuncts received.")
-      else if (premiseSequents.zip(disjunctsK).exists((sequent, disjunct) => !subset(sequent.right, botK.right) || !allContainedExcept(sequent.left, botK.left, disjunct)))
-        proof.InvalidProofTactic("A premise is not preserved by the conclusion except for its corresponding disjunct.")
-      else if (!containsEq(botK.left, disjunction))
-        proof.InvalidProofTactic("Left-hand side of conclusion does not contain the disjunction.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.LeftOr(botK, Range(-1, -premises.length - 1, -1), disjunctsK)), premises.toSeq)
+      proof.ValidProofTactic(bot, Seq(K.LeftOr(bot.underlying, Range(-1, -premises.length - 1, -1), disjuncts.map(_.underlying))), premises.toSeq)
     }
 
     def apply(using lib: Library, proof: lib.Proof)(premises: proof.Fact*)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -243,25 +190,7 @@ object BasicStepTactic {
    */
   object LeftImplies extends ProofTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], psi: F.Expr[F.Prop])(prem1: proof.Fact, prem2: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val leftSequent = proof.getSequent(prem1).underlying
-      lazy val rightSequent = proof.getSequent(prem2).underlying
-      val botK = bot.underlying
-      val phiK = phi.underlying
-      val psiK = psi.underlying
-      lazy val implication = (phiK ==> psiK)
-
-      if (!subset(leftSequent.left, botK.left))
-        proof.InvalidProofTactic("Left-hand side of first premise is not contained in the conclusion.")
-      else if (!subset(rightSequent.right, botK.right))
-        proof.InvalidProofTactic("Right-hand side of second premise is not contained in the conclusion.")
-      else if (!allContainedExcept(leftSequent.right, botK.right, phiK))
-        proof.InvalidProofTactic("Right-hand side of first premise contains a formula absent from the conclusion other than φ.")
-      else if (!allContainedExcept(rightSequent.left, botK.left, psiK))
-        proof.InvalidProofTactic("Left-hand side of second premise contains a formula absent from the conclusion other than ψ.")
-      else if (!containsEq(botK.left, implication))
-        proof.InvalidProofTactic("Left-hand side of conclusion does not contain φ⇒ψ.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.LeftImplies(botK, -1, -2, phiK, psiK)), Seq(prem1, prem2))
+      proof.ValidProofTactic(bot, Seq(K.LeftImplies(bot.underlying, -1, -2, phi.underlying, psi.underlying)), Seq(prem1, prem2))
     }
     def apply(using lib: Library, proof: lib.Proof)(prem1: proof.Fact, prem2: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
       lazy val leftSequent = proof.getSequent(prem1)
@@ -295,22 +224,7 @@ object BasicStepTactic {
    */
   object LeftIff extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], psi: F.Expr[F.Prop])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      val botK = bot.underlying
-      val phiK = phi.underlying
-      val psiK = psi.underlying
-      lazy val implication = phiK <=> psiK
-      lazy val impLeft = phiK ==> psiK
-      lazy val impRight = psiK ==> phiK
-
-      if (!subset(premiseSequent.right, botK.right))
-        proof.InvalidProofTactic("Right-hand side of premise is not contained in the conclusion.")
-      else if (!allContainedExceptEither(premiseSequent.left, botK.left, impLeft, impRight))
-        proof.InvalidProofTactic("Left-hand side of premise contains a formula absent from the conclusion other than φ⇒ψ or ψ⇒φ.")
-      else if (!containsEq(botK.left, implication))
-        proof.InvalidProofTactic("Left-hand side of conclusion does not contain φ⇔ψ.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.LeftIff(botK, -1, phiK, psiK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.LeftIff(bot.underlying, -1, phi.underlying, psi.underlying)), Seq(premise))
     }
 
     def apply(using lib: Library, proof: lib.Proof)(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -339,19 +253,7 @@ object BasicStepTactic {
    */
   object LeftNot extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      val botK = bot.underlying
-      val phiK = phi.underlying
-      lazy val negation = !phiK
-
-      if (!subset(premiseSequent.left, botK.left))
-        proof.InvalidProofTactic("Left-hand side of premise is not contained in the conclusion.")
-      else if (!allContainedExcept(premiseSequent.right, botK.right, phiK))
-        proof.InvalidProofTactic("Right-hand side of premise contains a formula absent from the conclusion other than φ.")
-      else if (!containsEq(botK.left, negation))
-        proof.InvalidProofTactic("Left-hand side of conclusion does not contain ¬φ.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.LeftNot(botK, -1, phiK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.LeftNot(bot.underlying, -1, phi.underlying)), Seq(premise))
     }
     def apply(using lib: Library, proof: lib.Proof)(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
       lazy val premiseSequent = proof.getSequent(premise)
@@ -380,22 +282,7 @@ object BasicStepTactic {
    */
   object LeftForall extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], x: F.Variable[F.Ind], t: F.Expr[F.Ind])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      lazy val xK = x.underlying
-      lazy val tK = t.underlying
-      lazy val phiK = phi.underlying
-      lazy val botK = bot.underlying
-      lazy val quantified = K.forall(xK, phiK)
-      lazy val instantiated = K.substituteVariables(phiK, Map(xK -> tK))
-
-      if (!subset(premiseSequent.right, botK.right))
-        proof.InvalidProofTactic("Right-hand side of premise is not contained in the conclusion.")
-      else if (!allContainedExcept(premiseSequent.left, botK.left, instantiated))
-        proof.InvalidProofTactic("Left-hand side of premise contains a formula absent from the conclusion other than φ[t/x].")
-      else if (!containsEq(botK.left, quantified))
-        proof.InvalidProofTactic("Left-hand side of conclusion does not contain ∀x. φ.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.LeftForall(botK, -1, phiK, xK, tK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.LeftForall(bot.underlying, -1, phi.underlying, x.underlying, t.underlying)), Seq(premise))
     }
 
     def withParameters(using lib: Library, proof: lib.Proof)(t: F.Expr[F.Ind])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -477,22 +364,7 @@ object BasicStepTactic {
    */
   object LeftExists extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], x: F.Variable[F.Ind])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      lazy val xK = x.underlying
-      lazy val phiK = phi.underlying
-      lazy val botK = bot.underlying
-      lazy val quantified = K.exists(xK, phiK)
-
-      if (!subset(premiseSequent.right, botK.right))
-        proof.InvalidProofTactic("Right-hand side of premise is not contained in the conclusion.")
-      else if (!allContainedExcept(premiseSequent.left, botK.left, phiK))
-        proof.InvalidProofTactic("Left-hand side of premise contains a formula absent from the conclusion other than φ.")
-      else if (!containsEq(botK.left, quantified))
-        proof.InvalidProofTactic("Left-hand side of conclusion does not contain ∃x. φ.")
-      else if ((botK.left union botK.right).exists(_.freeVariables.contains(xK)))
-        proof.InvalidProofTactic("The variable x must not be free in the resulting sequent.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.LeftExists(botK, -1, phiK, xK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.LeftExists(bot.underlying, -1, phi.underlying, x.underlying)), Seq(premise))
     }
 
     var debug = false
@@ -598,21 +470,7 @@ object BasicStepTactic {
    */
   object RightAnd extends ProofTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(conjuncts: F.Expr[F.Prop]*)(premises: proof.Fact*)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequents = premises.map(proof.getSequent(_).underlying)
-      lazy val botK = bot.underlying
-      lazy val conjunctsK = conjuncts.map(_.underlying)
-      lazy val conjunction = K.multiand(conjunctsK)
-
-      if (premises.length == 0)
-        proof.InvalidProofTactic(s"Premises expected, ${premises.length} received.")
-      else if (premises.length != conjuncts.length)
-        proof.InvalidProofTactic(s"Premises and conjuncts expected to be equal in number, but ${premises.length} premises and ${conjuncts.length} conjuncts received.")
-      else if (premiseSequents.zip(conjunctsK).exists((sequent, conjunct) => !subset(sequent.left, botK.left) || !allContainedExcept(sequent.right, botK.right, conjunct)))
-        proof.InvalidProofTactic("A premise is not preserved by the conclusion except for its corresponding conjunct.")
-      else if (!containsEq(botK.right, conjunction))
-        proof.InvalidProofTactic("Right-hand side of conclusion does not contain the conjunction.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.RightAnd(botK, Range(-1, -premises.length - 1, -1), conjunctsK)), premises)
+      proof.ValidProofTactic(bot, Seq(K.RightAnd(bot.underlying, Range(-1, -premises.length - 1, -1), conjuncts.map(_.underlying))), premises)
     }
 
     def apply(using lib: Library, proof: lib.Proof)(premises: proof.Fact*)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -643,20 +501,7 @@ object BasicStepTactic {
    */
   object RightOr extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], psi: F.Expr[F.Prop])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      lazy val phiK = phi.underlying
-      lazy val psiK = psi.underlying
-      lazy val botK = bot.underlying
-      lazy val phiAndPsi = phiK \/ psiK
-
-      if (!subset(premiseSequent.left, botK.left))
-        proof.InvalidProofTactic("Left-hand side of premise is not contained in the conclusion.")
-      else if (!allContainedExceptEither(premiseSequent.right, botK.right, phiK, psiK))
-        proof.InvalidProofTactic("Right-hand side of premise contains a formula absent from the conclusion other than φ or ψ.")
-      else if (!containsEq(botK.right, phiAndPsi))
-        proof.InvalidProofTactic("Right-hand side of conclusion does not contain φ∨ψ.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.RightOr(botK, -1, phiK, psiK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.RightOr(bot.underlying, -1, phi.underlying, psi.underlying)), Seq(premise))
     }
     def apply(using lib: Library, proof: lib.Proof)(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
       lazy val premiseSequent = proof.getSequent(premise)
@@ -689,20 +534,7 @@ object BasicStepTactic {
    */
   object RightImplies extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], psi: F.Expr[F.Prop])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      lazy val phiK = phi.underlying
-      lazy val psiK = psi.underlying
-      lazy val botK = bot.underlying
-      lazy val implication = phiK ==> psiK
-
-      if (!allContainedExcept(premiseSequent.left, botK.left, phiK))
-        proof.InvalidProofTactic("Left-hand side of premise contains a formula absent from the conclusion other than φ.")
-      else if (!allContainedExcept(premiseSequent.right, botK.right, psiK))
-        proof.InvalidProofTactic("Right-hand side of premise contains a formula absent from the conclusion other than ψ.")
-      else if (!containsEq(botK.right, implication))
-        proof.InvalidProofTactic("Right-hand side of conclusion does not contain φ⇒ψ.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.RightImplies(botK, -1, phiK, psiK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.RightImplies(bot.underlying, -1, phi.underlying, psi.underlying)), Seq(premise))
     }
 
     def apply(using lib: Library, proof: lib.Proof)(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -729,27 +561,7 @@ object BasicStepTactic {
    */
   object RightIff extends ProofTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], psi: F.Expr[F.Prop])(prem1: proof.Fact, prem2: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val leftSequent = proof.getSequent(prem1).underlying
-      lazy val rightSequent = proof.getSequent(prem2).underlying
-      lazy val phiK = phi.underlying
-      lazy val psiK = psi.underlying
-      lazy val botK = bot.underlying
-      lazy val implication = phiK <=> psiK
-      lazy val impLeft = phiK ==> psiK
-      lazy val impRight = psiK ==> phiK
-
-      if (!subset(leftSequent.left, botK.left))
-        proof.InvalidProofTactic("Left-hand side of first premise is not contained in the conclusion.")
-      else if (!subset(rightSequent.left, botK.left))
-        proof.InvalidProofTactic("Left-hand side of second premise is not contained in the conclusion.")
-      else if (!allContainedExcept(leftSequent.right, botK.right, impLeft))
-        proof.InvalidProofTactic("Right-hand side of first premise contains a formula absent from the conclusion other than φ⇒ψ.")
-      else if (!allContainedExcept(rightSequent.right, botK.right, impRight))
-        proof.InvalidProofTactic("Right-hand side of second premise contains a formula absent from the conclusion other than ψ⇒φ.")
-      else if (!containsEq(botK.right, implication))
-        proof.InvalidProofTactic("Right-hand side of conclusion does not contain φ⇔ψ.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.RightIff(botK, -1, -2, phiK, psiK)), Seq(prem1, prem2))
+      proof.ValidProofTactic(bot, Seq(K.RightIff(bot.underlying, -1, -2, phi.underlying, psi.underlying)), Seq(prem1, prem2))
     }
 
     def apply(using lib: Library, proof: lib.Proof)(prem1: proof.Fact, prem2: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -780,19 +592,7 @@ object BasicStepTactic {
    */
   object RightNot extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      lazy val phiK = phi.underlying
-      lazy val botK = bot.underlying
-      lazy val negation = !phiK
-
-      if (!subset(premiseSequent.right, botK.right))
-        proof.InvalidProofTactic("Right-hand side of premise is not contained in the conclusion.")
-      else if (!allContainedExcept(premiseSequent.left, botK.left, phiK))
-        proof.InvalidProofTactic("Left-hand side of premise contains a formula absent from the conclusion other than φ.")
-      else if (!containsEq(botK.right, negation))
-        proof.InvalidProofTactic("Right-hand side of conclusion does not contain ¬φ.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.RightNot(botK, -1, phiK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.RightNot(bot.underlying, -1, phi.underlying)), Seq(premise))
     }
 
     def apply(using lib: Library, proof: lib.Proof)(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -821,22 +621,7 @@ object BasicStepTactic {
    */
   object RightForall extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], x: F.Variable[F.Ind])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      lazy val xK = x.underlying
-      lazy val phiK = phi.underlying
-      lazy val botK = bot.underlying
-      lazy val quantified = K.forall(xK, phiK)
-
-      if (!subset(premiseSequent.left, botK.left))
-        proof.InvalidProofTactic("Left-hand side of premise is not contained in the conclusion.")
-      else if (!allContainedExcept(premiseSequent.right, botK.right, phiK))
-        proof.InvalidProofTactic("Right-hand side of premise contains a formula absent from the conclusion other than φ.")
-      else if (!containsEq(botK.right, quantified))
-        proof.InvalidProofTactic("Right-hand side of conclusion does not contain ∀x. φ.")
-      else if ((botK.left union botK.right).exists(_.freeVariables.contains(xK)))
-        proof.InvalidProofTactic(s"The variable `$xK` is free in the resulting sequent.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.RightForall(botK, -1, phiK, xK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.RightForall(bot.underlying, -1, phi.underlying, x.underlying)), Seq(premise))
     }
 
     def apply(using lib: Library, proof: lib.Proof)(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -885,22 +670,7 @@ object BasicStepTactic {
    */
   object RightExists extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], x: F.Variable[F.Ind], t: F.Expr[F.Ind])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      lazy val xK = x.underlying
-      lazy val tK = t.underlying
-      lazy val phiK = phi.underlying
-      lazy val botK = bot.underlying
-      lazy val quantified = K.exists(xK, phiK)
-      lazy val instantiated = K.substituteVariables(phiK, Map(xK -> tK))
-
-      if (!subset(premiseSequent.left, botK.left))
-        proof.InvalidProofTactic("Left-hand side of premise is not contained in the conclusion.")
-      else if (!allContainedExcept(premiseSequent.right, botK.right, instantiated))
-        proof.InvalidProofTactic("Right-hand side of premise contains a formula absent from the conclusion other than φ[t/x].")
-      else if (!containsEq(botK.right, quantified))
-        proof.InvalidProofTactic("Right-hand side of conclusion does not contain ∃x. φ.")
-      else
-        proof.ValidProofTactic(bot, Seq(K.RightExists(botK, -1, phiK, xK, tK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.RightExists(bot.underlying, -1, phi.underlying, x.underlying, t.underlying)), Seq(premise))
     }
 
     def withParameters(using lib: Library, proof: lib.Proof)(t: F.Expr[F.Ind])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -1054,23 +824,7 @@ object BasicStepTactic {
       in.collect { case e @ F.ε(_, _) => e.asInstanceOf[F.Expr[F.Ind]] }.toSet
 
     def withParameters(using lib: Library, proof: lib.Proof)(phi: F.Expr[F.Prop], x: F.Variable[F.Ind], t: F.Expr[F.Ind])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      lazy val xK = x.underlying
-      lazy val tK = t.underlying
-      lazy val phiK = phi.underlying
-      lazy val botK = bot.underlying
-      lazy val epsilonTerm = K.epsilon(xK, phiK)
-      lazy val instantiated = K.substituteVariables(phiK, Map(xK -> tK))
-      lazy val bound = K.substituteVariables(phiK, Map(xK -> epsilonTerm))
-
-      if (!subset(premiseSequent.left, botK.left))
-        proof.InvalidProofTactic("Left-hand side of premise is not contained in the conclusion.")
-      else if (!allContainedExcept(premiseSequent.right, botK.right, instantiated))
-        proof.InvalidProofTactic("Right-hand side of premise contains a formula absent from the conclusion other than φ[t/x].")
-      else if (!containsEq(botK.right, bound))
-        proof.InvalidProofTactic("Right-hand side of conclusion does not contain φ[(εx. φ)/x].")
-      else
-        proof.ValidProofTactic(bot, Seq(K.RightEpsilon(botK, -1, phiK, xK, tK)), Seq(premise))
+      proof.ValidProofTactic(bot, Seq(K.RightEpsilon(bot.underlying, -1, phi.underlying, x.underlying, t.underlying)), Seq(premise))
     }
     def apply(using lib: Library, proof: lib.Proof)(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement =
       val premiseSequent = proof.getSequent(premise)
@@ -1136,22 +890,7 @@ object BasicStepTactic {
    */
   object LeftRefl extends ProofTactic with ProofFactSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(fa: F.Expr[F.Prop])(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val premiseSequent = proof.getSequent(premise).underlying
-      lazy val faK = fa.underlying
-      lazy val botK = bot.underlying
-
-      faK match {
-        case K.Application(K.Application(K.equality, left), right) =>
-          if (!expEq(left, right))
-            proof.InvalidProofTactic("φ is not an instance of reflexivity.")
-          else if (!subset(premiseSequent.right, botK.right))
-            proof.InvalidProofTactic("Right-hand side of premise is not contained in the conclusion.")
-          else if (!allContainedExcept(premiseSequent.left, botK.left, faK))
-            proof.InvalidProofTactic("Left-hand side of premise contains a formula absent from the conclusion other than the given equality.")
-          else
-            proof.ValidProofTactic(bot, Seq(K.LeftRefl(botK, -1, faK)), Seq(premise))
-        case _ => proof.InvalidProofTactic("φ is not an equality.")
-      }
+      proof.ValidProofTactic(bot, Seq(K.LeftRefl(bot.underlying, -1, fa.underlying)), Seq(premise))
     }
 
     def apply(using lib: Library, proof: lib.Proof)(premise: proof.Fact)(bot: F.Sequent): proof.ProofTacticJudgement = {
@@ -1174,18 +913,7 @@ object BasicStepTactic {
    */
   object RightRefl extends ProofTactic with ProofSequentTactic {
     def withParameters(using lib: Library, proof: lib.Proof)(fa: F.Expr[F.Prop])(bot: F.Sequent): proof.ProofTacticJudgement = {
-      lazy val faK = fa.underlying
-      lazy val botK = bot.underlying
-      faK match {
-        case K.Application(K.Application(K.equality, left), right) =>
-          if (!expEq(left, right))
-            proof.InvalidProofTactic("φ is not an instance of reflexivity.")
-          else if (!containsEq(botK.right, faK))
-            proof.InvalidProofTactic("Right-hand side of conclusion does not contain φ.")
-          else
-            proof.ValidProofTactic(bot, Seq(K.RightRefl(botK, faK)), Seq())
-        case _ => proof.InvalidProofTactic("φ is not an equality.")
-      }
+      proof.ValidProofTactic(bot, Seq(K.RightRefl(bot.underlying, fa.underlying)), Seq())
     }
 
     def apply(using lib: Library, proof: lib.Proof)(bot: F.Sequent): proof.ProofTacticJudgement = {
