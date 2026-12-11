@@ -207,10 +207,11 @@ object UnificationUtils:
         case Some(value) => Option.when(isSame(value, v))(current)
         case None => Some(current + (v -> v))
 
-    // Only shared assignable variables must stay fixed to preserve this equivalence.
+    // Keep shared assignable variables fixed, retaining the target's annotated instances.
     val equivalent =
       if eq(expr, pattern) then
-        (expr.freeVars intersect pattern.freeVars).filter(ctx.isFree(_)).foldLeft(Option(subst)) { (result, v) =>
+        val referenceVariables = expr.freeVars
+        pattern.freeVars.iterator.filter(v => referenceVariables(v) && ctx.isFree(v)).foldLeft(Option(subst)) { (result, v) =>
           result.flatMap(current => keepFixed(v, current))
         }
       else None
