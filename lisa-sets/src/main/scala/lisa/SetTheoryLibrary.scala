@@ -391,7 +391,7 @@ object SetTheoryLibrary extends lisa.utils.prooflib.Library {
   /////////
 
   /**
-   * Tarski's Axiom (Explicit Version)
+   * Tarski's Axiom (Grothendieck Universe Form)
    * For every set x, there exists a set U such that:
    * 1. x ∈ U
    * 2. U is Transitive
@@ -419,7 +419,7 @@ object SetTheoryLibrary extends lisa.utils.prooflib.Library {
             A,
             (A ∈ U) ==> ∀(
               G,
-              ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (pair(a, b) ∈ G) /\ (∀(z, ((z ∈ U) /\ (pair(a, z) ∈ G)) ==> (z === b))))) ==>
+              ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (pair(a, b) ∈ G) /\ (∀(z, (pair(a, z) ∈ G) ==> (z === b))))) ==>
                 ∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (pair(a, b) ∈ G))))
             )
           ))

@@ -108,7 +108,7 @@ object Universe extends lisa.Main:
       A,
       (A ∈ U) ==> ∀(
         G,
-        ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ G) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ G)) ==> (z === b))))) ==>
+        ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ G) /\ (∀(z, (_pair(a, z) ∈ G) ==> (z === b))))) ==>
           ∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (_pair(a, b) ∈ G))))
       )
     )) |- (∀(A, (A ∈ U) ==> ∀(f, (functionBetween(f)(A)(U)) ==> (range(f) ∈ U))))
@@ -118,14 +118,14 @@ object Universe extends lisa.Main:
         A,
         (A ∈ U) ==> ∀(
           G,
-          ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ G) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ G)) ==> (z === b))))) ==> ∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (_pair(a, b) ∈ G))))
+          ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ G) /\ (∀(z, (_pair(a, z) ∈ G) ==> (z === b))))) ==> ∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (_pair(a, b) ∈ G))))
         )
       )
     )
     val replacementSchema = thenHave(
       (A ∈ U) ==> ∀(
         G,
-        ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ G) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ G)) ==> (z === b))))) ==> ∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (_pair(a, b) ∈ G))))
+        ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ G) /\ (∀(z, (_pair(a, z) ∈ G) ==> (z === b))))) ==> ∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (_pair(a, b) ∈ G))))
       )
     ) by InstantiateForall(A)
     have(thesis) subproof {
@@ -139,12 +139,12 @@ object Universe extends lisa.Main:
         val fUniq = have(∀(x ∈ A, ∃!(y, (x, y) ∈ f))) by Tautology.from(fDef)
         thenHave(a ∈ A ==> ∃!(y, (a, y) ∈ f)) by InstantiateForall(a)
         val existsStd = thenHave(a ∈ A ==> ∃(x, (a, x) ∈ f /\ ∀(y, (a, y) ∈ f ==> (y === x)))) by Substitute(∃!.definition of (P := λ(y, (a, y) ∈ f)))
-        have(a ∈ A |- ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ f)) ==> (z === b))))) subproof {
+        have(a ∈ A |- ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, (_pair(a, z) ∈ f) ==> (z === b))))) subproof {
           assume(a ∈ A)
           have(∃(x, (a, x) ∈ f /\ ∀(y, (a, y) ∈ f ==> (y === x)))) by Tautology.from(existsStd)
           have(
             (a, x) ∈ f /\ ∀(y, (a, y) ∈ f ==> (y === x)) |-
-              ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ f)) ==> (z === b))))
+              ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, (_pair(a, z) ∈ f) ==> (z === b))))
           ) subproof {
             assume((a, x) ∈ f)
             assume(∀(y, (a, y) ∈ f ==> (y === x)))
@@ -165,8 +165,7 @@ object Universe extends lisa.Main:
             val x_in_U = have(x ∈ U) by Weakening(lastStep)
             have(∀(y, (a, y) ∈ f ==> (y === x))) by Hypothesis
             val stdUniq = thenHave((a, z) ∈ f ==> (z === x)) by InstantiateForall(z)
-            have((z ∈ U, (_pair(a, z) ∈ f)) |- (z === x)) subproof {
-              assume(z ∈ U)
+            have((_pair(a, z) ∈ f) |- (z === x)) subproof {
               assume(_pair(a, z) ∈ f)
               val standardPair: Expr[Ind] = (a, z)
               val rawPair = _pair(a, z)
@@ -178,31 +177,31 @@ object Universe extends lisa.Main:
               have(Discharge(pairEq)(rewrittenPairInf))
               have(z === x) by Tautology.from(lastStep, stdUniq)
             }
-            thenHave((z ∈ U /\ (_pair(a, z) ∈ f)) ==> (z === x)) by Restate
-            thenHave(∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ f)) ==> (z === x))) by RightForall
-            thenHave((x ∈ U) /\ (_pair(a, x) ∈ f) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ f)) ==> (z === x)))) by Tautology.fromLastStep(x_in_U, underpairInf)
-            thenHave(∃(x, (x ∈ U) /\ (_pair(a, x) ∈ f) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ f)) ==> (z === x))))) by RightExists
+            thenHave((_pair(a, z) ∈ f) ==> (z === x)) by Restate
+            thenHave(∀(z, (_pair(a, z) ∈ f) ==> (z === x))) by RightForall
+            thenHave((x ∈ U) /\ (_pair(a, x) ∈ f) /\ (∀(z, (_pair(a, z) ∈ f) ==> (z === x)))) by Tautology.fromLastStep(x_in_U, underpairInf)
+            thenHave(∃(x, (x ∈ U) /\ (_pair(a, x) ∈ f) /\ (∀(z, (_pair(a, z) ∈ f) ==> (z === x))))) by RightExists
             thenHave(thesis) by Restate
           }
           thenHave(
             ∃(x, (a, x) ∈ f /\ ∀(y, (a, y) ∈ f ==> (y === x))) |-
-              ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ f)) ==> (z === b))))
+              ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, (_pair(a, z) ∈ f) ==> (z === b))))
           ) by LeftExists
           thenHave(thesis) by Tautology.fromLastStep(existsStd)
         }
-        thenHave(a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ f)) ==> (z === b))))) by Restate
+        thenHave(a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, (_pair(a, z) ∈ f) ==> (z === b))))) by Restate
         val conditionFull = thenHave(
-          ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ f)) ==> (z === b)))))
+          ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, (_pair(a, z) ∈ f) ==> (z === b)))))
         ) by RightForall
         have(A ∈ U) by Hypothesis
         thenHave(
           ∀(
             G,
-            ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ G) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ G)) ==> (z === b))))) ==> ∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (_pair(a, b) ∈ G))))
+            ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ G) /\ (∀(z, (_pair(a, z) ∈ G) ==> (z === b))))) ==> ∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (_pair(a, b) ∈ G))))
           )
         ) by Tautology.fromLastStep(replacementSchema)
         thenHave(
-          ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ f)) ==> (z === b))))) ==>
+          ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ f) /\ (∀(z, (_pair(a, z) ∈ f) ==> (z === b))))) ==>
             ∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (_pair(a, b) ∈ f))))
         ) by InstantiateForall(f)
         val instance = thenHave(∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (_pair(a, b) ∈ f))))) by Tautology.fromLastStep(conditionFull)
@@ -314,7 +313,7 @@ object Universe extends lisa.Main:
       A,
       (A ∈ U) ==> ∀(
         G,
-        ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ G) /\ (∀(z, ((z ∈ U) /\ (_pair(a, z) ∈ G)) ==> (z === b))))) ==>
+        ∀(a, a ∈ A ==> ∃(b, (b ∈ U) /\ (_pair(a, b) ∈ G) /\ (∀(z, (_pair(a, z) ∈ G) ==> (z === b))))) ==>
           ∃(I, (I ∈ U) /\ ∀(b, b ∈ I <=> ∃(a, (a ∈ A) /\ (_pair(a, b) ∈ G))))
       )
     )
