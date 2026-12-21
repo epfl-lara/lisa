@@ -3,7 +3,7 @@ package lisa.automation.superposition
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet
 import lisa.automation.clausification.Clausification.GeneratedNames
-import lisa.utils.K
+import lisa.automation.{ProofSyntax => K}
 
 import scala.collection.mutable
 
@@ -11,7 +11,7 @@ import Core._
 
 /**
  * Reconstruction of a refutation (the empty clause and its [[Justification]] DAG) into a Lisa kernel
- * [[lisa.utils.K.SCProof]] whose imports are the input clause-sequents and whose conclusion is the
+ * [[lisa.automation.ProofSyntax.ProofCertificate]] whose imports are the input clause-sequents and whose conclusion is the
  * empty sequent `⊢`.
  *
  * Each clause becomes one import or step. The README lists which kernel rules each inference maps to.
@@ -35,12 +35,12 @@ object Reconstruction:
       inputs: collection.Map[Int, InputInfo],
       schematicIds: Set[K.Identifier] = Set.empty,
       discharge: Map[K.Variable, K.Expression] = Map.empty
-  ): K.SCProof =
+  ): K.ProofCertificate =
     new Builder(bank, inputs, schematicIds, discharge).reconstructProof(empty)
 
   private final class Builder(bank: TermBank, inputs: collection.Map[Int, InputInfo], schematicIds: Set[K.Identifier], discharge: Map[K.Variable, K.Expression]):
     private val sig: Signature = bank.signature
-    private val steps: mutable.ArrayBuffer[K.SCProofStep] = mutable.ArrayBuffer.empty
+    private val steps: mutable.ArrayBuffer[K.CertificateStep] = mutable.ArrayBuffer.empty
     private val imports: mutable.ArrayBuffer[K.Sequent] = mutable.ArrayBuffer.empty
     private val memo: mutable.Map[Int, Recon] = mutable.Map.empty
     private val trail: Trail = new Trail(bank)
@@ -48,16 +48,18 @@ object Reconstruction:
     // closed value `λfv. e`, inlined so the rebuilt proof carries `e` and never `F`. Empty for clausal input.
     private val dischargeById: Map[K.Identifier, K.Expression] = discharge.map((v, e) => v.id -> e)
 
-    def reconstructProof(empty: Clause): K.SCProof =
-      refOf(empty)
-      K.SCProof(steps.toIndexedSeq, imports.toIndexedSeq)
+    def reconstructProof(empty: Clause): K.ProofCertificate =
+      val result = refOf(empty)
+      // An imported empty clause already concludes the refutation. Give the certificate a final step.
+      if result.ref < 0 then addStep(K.Weakening(result.seq, result.ref))
+      K.ProofCertificate(steps.toIndexedSeq, imports.toIndexedSeq)
 
     /**
      * A reconstructed clause: its proof reference and kernel sequent (already in the canonical `cv…` naming).
      */
     private final case class Recon(ref: Int, seq: K.Sequent)
 
-    private def addStep(s: K.SCProofStep): Int = { steps += s; steps.length - 1 }
+    private def addStep(s: K.CertificateStep): Int = { steps += s; steps.length - 1 }
     private def addImport(s: K.Sequent): Int = { imports += s; -imports.length }
 
     /**
@@ -73,7 +75,7 @@ object Reconstruction:
       case Justification.Input => buildInput(c)
       case Justification.Canonicalization(p) => refOf(p) // sort/dedup are no-ops on a set-sequent
       case Justification.Factoring(p, i, j) => buildFactoring(p, i, j)
-      case Justification.Resolution(l, i, r, j) => buildResolution(l, i, r, j)
+      case Justification.Resolution(l, i, r, j) => buildResolution(c, l, i, r, j)
       case Justification.Superposition(from, fi, fs, into, ii, pos) => buildSuperposition(from, fi, fs, into, ii, pos)
       case Justification.Demodulation(target, ti, pos, rule, rs) => buildDemodulation(target, ti, pos, rule, rs)
       case Justification.EqualityResolution(p, i) => buildEqualityResolution(p, i)
@@ -109,7 +111,7 @@ object Reconstruction:
       val (ref, seq) = instStep(p, subst, bot)
       Recon(ref, seq)
 
-    private def buildResolution(left: Clause, i: Int, right: Clause, j: Int): Recon =
+    private def buildResolution(derived: Clause, left: Clause, i: Int, right: Clause, j: Int): Recon =
       val pl = refOf(left); val pr = refOf(right)
       val saved = trail.save()
       trail.unify(bank.atomOf(left.literals(i)), 0, bank.atomOf(right.literals(j)), 1)
@@ -122,21 +124,21 @@ object Reconstruction:
       val botR = substSeq(pr.seq, substR)
       val phi = K.substituteVariables(kernelize(bank.atomOf(left.literals(i))), substL)
       trail.restore(saved)
-      val (refL, seqL) = instStep(pl, substL, botL)
-      val (refR, seqR) = instStep(pr, substR, botR)
+      val (refL, _) = instStep(pl, substL, botL)
+      val (refR, _) = instStep(pr, substR, botR)
       // the positive side carries φ on the right (Cut's t1); the negative side carries it on the left (t2)
-      val (t1ref, t1seq, t2ref, t2seq) =
-        if bank.isPositive(left.literals(i)) then (refL, seqL, refR, seqR) else (refR, seqR, refL, seqL)
-      val resolvent = K.Sequent(t1seq.left ++ (t2seq.left - phi), (t1seq.right - phi) ++ t2seq.right)
+      val (t1ref, t2ref) = if bank.isPositive(left.literals(i)) then (refL, refR) else (refR, refL)
+      // Another literal can instantiate to the pivot. Resolution removes just the selected occurrences.
+      val (positive, negative) = derived.literals.partition(bank.isPositive)
+      val resolvent = K.Sequent(negative.iterator.map(l => kernelize(bank.atomOf(l))).toSet, positive.iterator.map(l => kernelize(bank.atomOf(l))).toSet)
       Recon(addStep(K.Cut(resolvent, t1ref, t2ref, phi)), resolvent)
 
     // --- equality inferences ------------------------------------------------------------------------------
     //
     // Superposition and demodulation share one shape ([[buildRewrite]]): instantiate both parents by the
-    // recomputed unifier/matcher, `SubstEq` the rewritten literal in the *into/target* instance, adding `l=r` to
-    // its antecedent, then `Cut` the *from/rule* instance against it. Equality resolution collapses a unified
-    // disequality with `LeftRefl`; equality factoring is one `RightSubstEq`, plus a reorientation if the sides
-    // disagree.
+    // recomputed unifier/matcher and substitute in the *into/target* instance using the *from/rule* instance
+    // as the comparison proof. Equality resolution collapses a unified disequality with `LeftRefl`.
+    // Equality factoring uses `RightSubst`, plus a reorientation if the sides disagree.
 
     private def buildSuperposition(from: Clause, iFrom: Int, fromSide: Int, into: Clause, iInto: Int, pos: Array[Int]): Recon =
       val fromAtom = bank.atomOf(from.literals(iFrom))
@@ -170,7 +172,7 @@ object Reconstruction:
      * The common superposition/demodulation reconstruction: `from` (scope 0) rewrites `into`'s literal `iInto`
      * at subterm `pos` with the equation on `from`'s side `fromSide`. `establish` re-binds the trail with the
      * unifier (superposition) or matcher (demodulation); `replay` re-runs the [[Trail.Applier]] in the
-     * generating code's order so the conclusion's fresh variables match `c`. Emits a `SubstEq` (Right if the
+     * generating code's order so the conclusion's fresh variables match `c`. Emits a substitution (right if the
      * rewritten literal is positive, else Left) that adds `lσ=rσ` to the antecedent, then a `Cut` on `lσ=rσ`.
      */
     private def buildRewrite(from: Clause, iFrom: Int, fromSide: Int, into: Clause, iInto: Int, pos: Array[Int], establish: () => Unit, replay: trail.Applier => Unit): Recon =
@@ -195,21 +197,25 @@ object Reconstruction:
       val phiBody = K.substituteVariables(kernelizeHole(intoAtom, pos, 0, hole), substInto)
       val phiOfS = K.substituteVariables(phiBody, Map(hole -> sK)) // the into-literal's atom instance (φ(s))
       val phiOfT = K.substituteVariables(phiBody, Map(hole -> tK)) // the rewritten atom (φ(t))
-      val eq = mkEqK(sK, tK) // lifted equation the SubstEq adds to the antecedent / the Cut resolves on
+      val fromTerm = if fromSide == 0 then a0 else a1
+      val eq = mkEqK(fromTerm, tK)
       trail.restore(saved)
       val (refInto, seqInto) = instStep(pInto, substInto, botInto)
       val (refFrom0, seqFrom0) = instStep(pFrom, substFrom, botFrom)
       // orient the `from` instance's equation to `sK=tK` (its stored order is a0=a1; flip when rewriting side 1)
       val (refFrom, seqFrom) = if fromSide == 0 then (refFrom0, seqFrom0) else flipEqRight(refFrom0, seqFrom0, a0, a1)
-      val (refSubst, seqSubst) =
-        if bank.isPositive(intoLit) then
-          val bot = K.Sequent(seqInto.left + eq, (seqInto.right - phiOfS) + phiOfT)
-          (addStep(K.RightSubstEq(bot, refInto, Seq((sK, tK)), (Seq(hole), phiBody))), bot)
-        else
-          val bot = K.Sequent((seqInto.left - phiOfS) + eq + phiOfT, seqInto.right)
-          (addStep(K.LeftSubstEq(bot, refInto, Seq((sK, tK)), (Seq(hole), phiBody))), bot)
-      val concl = K.Sequent(seqFrom.left ++ (seqSubst.left - eq), (seqFrom.right - eq) ++ seqSubst.right)
-      Recon(addStep(K.Cut(concl, refFrom, refSubst, eq)), concl)
+      val positive = bank.isPositive(intoLit)
+      val rewritten =
+        if positive then seqInto.copy(right = (seqInto.right - phiOfS) + phiOfT)
+        else seqInto.copy(left = (seqInto.left - phiOfS) + phiOfT)
+      val concl = K.Sequent(seqFrom.left ++ rewritten.left, (seqFrom.right - eq) ++ rewritten.right)
+      val comparison = Seq(refFrom)
+      val replacements = Seq((fromTerm, tK, Nil))
+      val context = (Seq(hole), phiBody)
+      val step =
+        if positive then K.RightSubst(concl, refInto, comparison, replacements, context)
+        else K.LeftSubst(concl, refInto, comparison, replacements, context)
+      Recon(addStep(step), concl)
 
     private def buildEqualityResolution(parent: Clause, i: Int): Recon =
       val pC = refOf(parent)
@@ -250,7 +256,8 @@ object Reconstruction:
       val (refC, seqC) = instStep(pC, substC, botC)
       // rewrite literal i (P≈tσ, on the right) to P≈t'σ using tσ=t'σ; adds tσ≠t'σ to the left (the new negative literal)
       val bot1 = K.Sequent(seqC.left + eq, (seqC.right - phiOfS) + phiOfT)
-      val step1 = addStep(K.RightSubstEq(bot1, refC, Seq((tK, tpK)), (Seq(hole), phiBody)))
+      val comparison = addStep(K.Hypothesis(K.Sequent(Set(eq), Set(eq)), eq))
+      val step1 = addStep(K.RightSubst(bot1, refC, Seq(comparison), Seq((tK, tpK, Nil)), (Seq(hole), phiBody)))
       // φ(t) came out in literal i's side order; if the kept partner j stores the reverse order, reorient it to merge
       if iSide == jSide then Recon(step1, bot1)
       else
@@ -372,9 +379,7 @@ object Reconstruction:
 
     /**
      * Flip an equality on the **right** of a derived sequent: given a step `ref` proving `Γ ⊢ Δ, a=b`, emit a
-     * short derivation of `Γ ⊢ Δ, b=a` (reflexivity + one `RightSubstEq` + a `Cut`) and return its reference and
-     * sequent. Used to reorient a rewriting equation whose stored side order is the reverse of the one the
-     * `SubstEq` step needs.
+     * derivation of `Γ ⊢ Δ, b=a` by substituting into reflexivity using `ref` as the comparison.
      */
     private def flipEqRight(ref: Int, seq: K.Sequent, a: K.Expression, b: K.Expression): (Int, K.Sequent) =
       val ab = mkEqK(a, b)
@@ -382,9 +387,8 @@ object Reconstruction:
       val aa = mkEqK(a, a)
       val r1 = addStep(K.RightRefl(K.Sequent(Set.empty, Set(aa)), aa)) // ⊢ a=a
       val hole = freshHole()
-      val r2 = addStep(K.RightSubstEq(K.Sequent(Set(ab), Set(ba)), r1, Seq((a, b)), (Seq(hole), mkEqK(hole, a)))) // a=b ⊢ b=a
       val outSeq = K.Sequent(seq.left, (seq.right - ab) + ba)
-      (addStep(K.Cut(outSeq, ref, r2, ab)), outSeq)
+      (addStep(K.RightSubst(outSeq, r1, Seq(ref), Seq((a, b, Nil)), (Seq(hole), mkEqK(hole, a)))), outSeq)
 
     /**
      * The kernel sort of a symbol: `Ind → … → Ind → (Prop|Ind)` with `arity` argument places.

@@ -1,7 +1,7 @@
 package lisa.automation.clausification
 
 import lisa.automation.Problem
-import lisa.utils.K.{_, given}
+import lisa.automation.ProofSyntax.{_, given}
 
 import Clausification._
 
@@ -26,23 +26,43 @@ private[clausification] object NamingPhase:
       subst: Expression, //          the named subformula
       pol: Int, //                   the polarity `subst` occurs at (+1 / -1 / 0 under `⇔`)
       quantified: Expression, //     the full definition `∀x̄. subst ⇔ d(x̄)`, which the bridge below imports
-      bridge: SCProof //             conclusion `f ⊢ named`, one import `() ⊢ quantified`
+      bridge: ProofCertificate //             conclusion `f ⊢ named`, one import `() ⊢ quantified`
   ):
     /**
      * The definition handed to the downstream phases, i.e. the one that gets clausified: only the half
      * the site's polarity actually uses (Plaisted-Greenbaum).
      */
     def directional: Expression =
-      val body =
-        if pol > 0 then implies(nmApp)(subst) //      positive occurrence: d ⇒ subst
-        else if pol < 0 then implies(subst)(nmApp) // negative occurrence: subst ⇒ d
-        else subst <=> nmApp //                       both (under `⇔`): the full definition
-      NamingSupport.quantifyAll(body, freeVars)
+      if pol == 0 then quantified else NamingSupport.quantifyAll(implication, freeVars)
+
+    private def implication: Expression =
+      if pol > 0 then implies(nmApp)(subst) else implies(subst)(nmApp)
+
+    /**
+     * Derive the selected implication from the imported, universally closed biconditional.
+     */
+    def proveDirectional: ProofCertificate =
+      require(pol != 0, "Neutral naming sites use their full definition directly")
+      var left = subst <=> nmApp
+      var right = implication
+      val steps = scala.collection.mutable.ArrayBuffer.empty[CertificateStep]
+      steps += Hypothesis((implies(subst)(nmApp), implies(nmApp)(subst)) |- right, right)
+      steps += LeftIff(left |- right, 0, subst, nmApp)
+      // Bind each variable on the left first, so it is fresh in the conclusion of RightForall.
+      for v <- freeVars.reverseIterator do
+        val nextLeft = forall(v, left)
+        val nextRight = forall(v, right)
+        steps += LeftForall(nextLeft |- right, steps.size - 1, left, v, v)
+        steps += RightForall(nextLeft |- nextRight, steps.size - 1, right, v)
+        left = nextLeft
+        right = nextRight
+      steps += Cut(() |- right, -1, steps.size - 1, quantified)
+      ProofCertificate(steps.toIndexedSeq, IndexedSeq(() |- quantified))
 
   // `Est` / `capMul` / `capAdd` (the capped clause-count arithmetic) are shared with UncertifiedClausifier: see `Clausification`.
 
   /**
-   * The subformula UncertifiedClausifier.name names *next*, plus the `RightSubstIff` context to certify it and the
+   * The subformula UncertifiedClausifier.name names *next*, plus the substitution context to certify it and the
    * polarity it occurs at, which decides which half of the definition the downstream phases get (see
    * [[NamingStep.directional]]).
    */
@@ -89,10 +109,18 @@ private[clausification] object NamingPhase:
               else Some(mk(h, pol, hole => rebuild(or(g)(hole))))
             else None
         (here, Est.or(eg, eh))
-      // `g ⇒ h` is searched as `¬g ∨ h`, so the sites and their polarities are the `Or` case's and no gate is
-      // duplicated. A site found under it rebuilds into that expanded form, which is OL-equal to the original,
-      // so the bridge's `RightSubstIff` context still matches; where nothing is named the `⇒` is left alone.
-      case Implies(g, h) => go(or(neg(g))(h), pol, rebuild)
+      case Implies(g, h) =>
+        // Estimate ¬g ∨ h, but keep the implication in the substitution context and name g at opposite polarity.
+        val (og, eg) = go(g, -pol, hole => rebuild(implies(hole)(h)))
+        val (oh, eh) = go(h, pol, hole => rebuild(implies(g)(hole)))
+        val here = og
+          .orElse(oh)
+          .orElse:
+            if pol >= 0 && capMul(eg.neg, eh.pos) > threshold && (eg.neg > 1 || eh.pos > 1) then
+              if eg.neg >= eh.pos then Some(mk(g, -pol, hole => rebuild(implies(hole)(h))))
+              else Some(mk(h, pol, hole => rebuild(implies(g)(hole))))
+            else None
+        (here, Est.implies(eg, eh))
       case Neg(g) =>
         val (og, eg) = go(g, -pol, hole => rebuild(neg(hole)))
         (og, Est.neg(eg))
@@ -119,7 +147,7 @@ private[clausification] object NamingPhase:
   /**
    * One naming step matching UncertifiedClausifier: name the `findSite` subformula with [[NamingSupport.freshNamingAtom]]
    *  using the *same* generator, and hence the same `nm` atoms, as the uncertified [[UncertifiedClausifier]], with the bridge
-   *  `f ⊢ named` (via HO `RightSubstIff`, import `() ⊢ ∀x̄. subst ⇔ d(x̄)`).
+   *  `f ⊢ named` (via `RightSubst`, import `() ⊢ ∀x̄. subst ⇔ d(x̄)`).
    */
   def nameOne(f: Expression, counter: Counter, threshold: Int, markers: Counter, frozen: Set[Variable]): Option[NamingStep] =
     checkInterrupted()
@@ -131,13 +159,15 @@ private[clausification] object NamingPhase:
       // The context filled with `nmApp` instead of the marker, which rebuilds only the spine down to the site.
       // Substituting `p -> nm` through `phiBody` would give the same formula by walking all of it.
       val named = site.rebuild(nmApp)
-      val steps = IndexedSeq(
-        Hypothesis(f |- f, f), //                                                                              0
-        RightSubstIff(Sequent(Set(f, quantified), Set(named)), 0, Seq((substLambda, nmAppLambda)), (Seq(site.p), site.phiBody)),
-        Restate(() |- quantified, -1), //                                                                      2
-        Cut(f |- named, 2, 1, quantified)
-      )
-      NamingStep(named, nm, freeVars, nmApp, site.subst, site.pol, quantified, SCProof(steps, IndexedSeq(() |- quantified)))
+      val steps = scala.collection.mutable.ArrayBuffer.empty[ProofStep]
+      def emit(step: ProofStep): Int =
+        steps += step
+        steps.size - 1
+      val source = emit(Hypothesis(f |- f, f))
+      val (comparison, arguments) = assumeComparison(quantified, substLambda, nmAppLambda, emit)
+      val rewrite = emit(RightSubst((f, quantified) |- named, source, Seq(comparison), Seq((substLambda, nmAppLambda, arguments)), (Seq(site.p), site.phiBody)))
+      steps += Cut(f |- named, -1, rewrite, quantified)
+      NamingStep(named, nm, freeVars, nmApp, site.subst, site.pol, quantified, ProofCertificate(steps.toIndexedSeq, IndexedSeq(() |- quantified)))
     }
 
   // ── the naming phase ───────────────────────────────────────────────────────────────────────────
@@ -199,21 +229,23 @@ private[clausification] object NamingPhase:
       var prevFormula: Expression = hd.phi
       for k <- hd.steps.indices do
         val st = hd.steps(k)
-        innerSteps += SCSubproof(st.bridge, IndexedSeq(innerDefRef(defBase(i) + k)))
+        innerSteps += Subproof(st.bridge, IndexedSeq(innerDefRef(defBase(i) + k)))
         val bridgeRef = innerSteps.size - 1
         innerSteps += Cut(() |- st.named, prevRef, bridgeRef, prevFormula)
         prevRef = innerSteps.size - 1
         prevFormula = st.named
       namedRefs += prevRef
 
-    // Weaken each `⇔` assumption to the directional half the downstream problem declares. One `Weakening` per
-    // definition: the kernel's rule is `isImplyingSequent`, an ortholattice *entailment*, and the checker takes
-    // `∀x̄.(a ⇔ b) ⊢ ∀x̄.(a ⇒ b)`, reaching under the binder. At polarity 0 the two coincide and the
-    // assumption import is cited directly.
-    val defRefs: IndexedSeq[Int] = (0 until Q).map { j =>
-      if directionals(j) == quantifieds(j) then innerDefRef(j)
+    // A neutral site passes its full definition downstream. At either single polarity,
+    // certify the selected implication with the configured clausification rules.
+    val defRefs: IndexedSeq[Int] = flatSteps.indices.map { j =>
+      val step = flatSteps(j)
+      val premise = innerDefRef(j)
+      if step.pol == 0 then premise
       else
-        innerSteps += Weakening(() |- directionals(j), innerDefRef(j))
+        o.distribute match
+          case Distribute.Weakening => innerSteps += Weakening(() |- directionals(j), premise)
+          case Distribute.Primitive => innerSteps += Subproof(step.proveDirectional, IndexedSeq(premise))
         innerSteps.size - 1
     }
 
