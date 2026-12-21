@@ -45,6 +45,13 @@ trait _HOL extends BasicMain {
   val library: SetTheoryLibrary.type = SetTheoryLibrary
   given SetTheoryLibrary.type = library
 
+  export SetTheoryLibrary.{library => _, given, _}
+  export lisa.utils.prooflib.Exports.*
+
+  export lisa.automation.Tautology
+  export lisa.automation.Substitution
+  export lisa.automation.Tableau
+
   // def assume(using proof: library.Proof)(t: Expr[Ind]): proof.ProofStep =
   //  library.assume(eqOne(t))
 
@@ -63,14 +70,6 @@ trait _HOL extends BasicMain {
 }
 
 trait HOL extends _HOL {
-  // export lisa.hol.HOLSteps.*
-  export SetTheoryLibrary.{library => _, given, _}
-  export lisa.utils.prooflib.Exports.*
-
-  export lisa.automation.Tautology
-  export lisa.automation.Substitution
-  export lisa.automation.Tableau
-
   def HOLassume(using proof: library.Proof)(t: Expr[Ind]): proof.ProofStep =
     val f = eqOne(t)
     library.assume(f)
